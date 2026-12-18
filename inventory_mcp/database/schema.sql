@@ -1,0 +1,1 @@
+-- Placeholder. Final DDL is specified in ARCHITECTURE.md section 4 and written in Phase 2.

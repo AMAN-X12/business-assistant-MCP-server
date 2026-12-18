@@ -1,0 +1,7 @@
+# Official MCP Python SDK (includes FastMCP at mcp.server.fastmcp and the client classes)
+# Pinned below v2 on purpose; verify the exact version with `pip install` in Phase 2.
+mcp>=1.10,<2
+# LLM API client (Anthropic). Model name is read from .env, never hard-coded.
+anthropic>=0.40
+# Load .env files
+python-dotenv>=1.0
