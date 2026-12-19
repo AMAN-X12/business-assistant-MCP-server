@@ -53,6 +53,7 @@ inventory-mcp-assistant/
 │   └── inspect_db.py          # print a database overview
 ├── mcp_server.py              # FastMCP server: registers the tools, runs over stdio
 ├── mcp_client.py              # MCP client (SDK stdio client) + CLI; independent of the server code
+├── agent.py                   # Gemini + MCP client: tool-calling loop and chat CLI
 ├── inventory_mcp/
 │   ├── config.py              # reads .env
 │   ├── errors.py              # shared exceptions
@@ -65,9 +66,6 @@ inventory-mcp-assistant/
 │   ├── server/                # ===== MCP SERVER LOGIC =====
 │   │   ├── schemas.py         # Pydantic output models (tool output schemas)
 │   │   └── services/          # product_service / stock_service / report_service
-│   └── client/                # (later phases) LLM side of the client
-│       ├── llm_agent.py       # tool-use loop with the LLM
-│       └── cli.py             # interactive chat
 └── tests/
     ├── test_database.py  test_services.py  test_mcp_tools.py  test_agent.py
 ```
@@ -243,3 +241,20 @@ Setup: Python 3.10+; venv; `pip install -r requirements-dev.txt`; copy `.env.exa
 - The SDK reports failures as nested `ExceptionGroup`s; the client unwraps them to one clear message.
 - Server log noise is quiet by default (`LOG_LEVEL=WARNING`).
 - Phase 6 will import `MCPClient`, convert `client.tools` to the LLM's tool format and use `ToolResult.to_text()`.
+
+## 12. Phase 6 notes (Gemini assistant, `agent.py`)
+
+- SDK: `google-genai` (`from google import genai`), async call `client.aio.models.generate_content`.
+- **Automatic function calling is disabled**; the agent runs every tool itself through `MCPClient`.
+- MCP tool schemas (JSON Schema) are converted to Gemini function declarations (`to_gemini_schema`):
+  `anyOf [X, null]` -> `nullable`, defaults moved into the description, titles dropped; tools without
+  parameters omit `parameters`.
+- Provider-neutral `Message / ToolCall / ToolOutcome` objects keep the loop independent of Gemini; the
+  model's own `Content` is stored in `Message.raw` so Gemini's thought signatures are sent back unchanged.
+- Loop: `ask()` -> LLM -> tool calls -> MCP -> function responses -> LLM ... -> text.
+  Limits: 6 rounds per question, 5 tool calls per round (extra calls get an explicit error response).
+- Anti-fabrication: strict system prompt (facts only from tool results, say so when data is missing),
+  today's date injected, the LLM is never called without tools, and the CLI prints which tools were used.
+- Errors: LLM 401/403/404/400 -> clear messages, 429/5xx/network -> retry (2s, 4s) then clear message;
+  MCP connection loss -> one reconnect + one retry, otherwise `AgentConnectionError`.
+- Config via environment: `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `GEMINI_MODEL`, optional `GEMINI_TEMPERATURE`.

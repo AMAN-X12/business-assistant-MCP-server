@@ -127,12 +127,12 @@ def _build_result(tool: str, arguments: dict, raw: CallToolResult) -> ToolResult
 # --------------------------------------------------------------------------------------
 # Argument checking against the tool's JSON input schema (discovered, not hard-coded)
 # --------------------------------------------------------------------------------------
-def _schema_types(spec: dict) -> list[str]:
+def schema_types(spec: dict) -> list[str]:
     """All JSON types a parameter accepts, e.g. ['integer', 'null'] for `int | None`."""
     if "anyOf" in spec:
         types: list[str] = []
         for option in spec["anyOf"]:
-            types.extend(_schema_types(option))
+            types.extend(schema_types(option))
         return types
     kind = spec.get("type")
     if isinstance(kind, list):
@@ -175,7 +175,7 @@ def validate_arguments(tool: Tool, arguments: dict | None) -> dict:
         problems.append(f"unknown argument(s): {', '.join(unknown)} (valid: {valid})")
 
     for name, value in arguments.items():
-        types = _schema_types(properties.get(name, {}))
+        types = schema_types(properties.get(name, {}))
         if types and not any(_matches_type(value, t) for t in types):
             problems.append(f"'{name}' should be {' or '.join(types)}, got {type(value).__name__} ({value!r})")
 
@@ -375,7 +375,7 @@ class MCPClient:
 # Readable output
 # --------------------------------------------------------------------------------------
 def _param_type(spec: dict) -> str:
-    types = _schema_types(spec)
+    types = schema_types(spec)
     return "|".join(dict.fromkeys(types)) if types else "any"
 
 
@@ -477,7 +477,7 @@ def parse_cli_arguments(tool: Tool, pairs: list[str], json_text: str | None = No
         if "=" not in pair:
             raise InvalidToolArgumentsError(f"Argument '{pair}' must look like key=value.")
         key, raw = pair.split("=", 1)
-        arguments[key] = _coerce(raw, _schema_types(properties.get(key, {})), key)
+        arguments[key] = _coerce(raw, schema_types(properties.get(key, {})), key)
     return arguments
 
 
