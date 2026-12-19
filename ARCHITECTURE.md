@@ -49,16 +49,19 @@ inventory-mcp-assistant/
 ├── .env.example  .gitignore  pytest.ini
 ├── data/                      # inventory.db is generated here (git-ignored)
 ├── scripts/
-│   └── seed_db.py             # create + fill the database
+│   ├── seed_db.py             # create + fill the database
+│   └── inspect_db.py          # print a database overview
 ├── inventory_mcp/
 │   ├── config.py              # reads .env
+│   ├── errors.py              # shared exceptions
+│   ├── validation.py          # input checks
 │   ├── database/
 │   │   ├── schema.sql         # CREATE TABLE statements
-│   │   ├── connection.py      # get_connection()
-│   │   └── seed.py            # sample data
+│   │   ├── connection.py      # get_connection(), fetch_all/fetch_one/execute
+│   │   ├── queries.py         # reusable read queries
+│   │   └── seed.py            # idempotent sample data
 │   ├── server/                # ===== MCP SERVER =====
 │   │   ├── main.py            # FastMCP("inventory"), registers tools, mcp.run()
-│   │   ├── errors.py          # domain exceptions
 │   │   ├── schemas.py         # Pydantic output models
 │   │   ├── tools/             # product_tools / stock_tools / report_tools
 │   │   └── services/          # product_service / stock_service / report_service
@@ -100,49 +103,39 @@ Important rules:
 - The server must **never `print()` to stdout** (it is the protocol channel). Logs go to stderr.
 - The LLM never talks to the server. The client is the middleman: LLM decides, client executes.
 
-## 4. Database design (SQLite)
+## 4. Database design (SQLite) - implemented in Phase 2
+
+Phase 2 simplified the Phase 1 design to the two-table schema requested
+(no separate categories / sale_items tables).
 
 ```sql
-categories(
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE)
-
 products(
-  id INTEGER PRIMARY KEY,
-  sku TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL,
-  description TEXT,
-  category_id INTEGER NOT NULL REFERENCES categories(id),
-  price REAL NOT NULL CHECK (price >= 0),
-  stock_quantity INTEGER NOT NULL DEFAULT 0 CHECK (stock_quantity >= 0),
-  reorder_level INTEGER NOT NULL DEFAULT 10 CHECK (reorder_level >= 0),
-  is_active INTEGER NOT NULL DEFAULT 1)
+  product_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_name        TEXT NOT NULL UNIQUE,
+  category            TEXT NOT NULL,
+  description         TEXT NOT NULL DEFAULT '',
+  price               REAL NOT NULL CHECK (price >= 0),
+  stock_quantity      INTEGER NOT NULL DEFAULT 0  CHECK (stock_quantity >= 0),
+  low_stock_threshold INTEGER NOT NULL DEFAULT 10 CHECK (low_stock_threshold >= 0))
 
 sales(
-  id INTEGER PRIMARY KEY,
-  sale_date TEXT NOT NULL,            -- 'YYYY-MM-DD'
-  customer_name TEXT)
-
-sale_items(
-  id INTEGER PRIMARY KEY,
-  sale_id INTEGER NOT NULL REFERENCES sales(id),
-  product_id INTEGER NOT NULL REFERENCES products(id),
-  quantity INTEGER NOT NULL CHECK (quantity > 0),
-  unit_price REAL NOT NULL)           -- price at time of sale
+  sale_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id    INTEGER NOT NULL REFERENCES products(product_id),
+  quantity_sold INTEGER NOT NULL CHECK (quantity_sold > 0),
+  unit_price    REAL NOT NULL CHECK (unit_price >= 0),
+  total_amount  REAL NOT NULL CHECK (total_amount >= 0),
+  sale_date     TEXT NOT NULL CHECK (format YYYY-MM-DD),
+  CHECK (abs(total_amount - quantity_sold * unit_price) < 0.005))
 ```
 
-Indexes: `products(name)`, `products(category_id)`, `sale_items(product_id)`, `sales(sale_date)`.
-
 ```
-categories 1---* products 1---* sale_items *---1 sales
+products 1 ---- * sales      (one product, many sales; sales.product_id -> products.product_id)
 ```
 
-Decisions:
-- `reorder_level` per product: "low stock" means `stock_quantity <= reorder_level` (optional threshold override in the tool).
-- Prices as REAL for beginner simplicity (production systems use integer cents - noted in docs).
-- `unit_price` is copied into `sale_items` so old sales stay correct if a price changes.
-- Seed data: ~5 categories, ~30 products (some low, some at 0), ~60 days of generated sales using a fixed random seed so results are reproducible.
-- MCP query tools open SQLite **read-only** and use **parameterized queries only** (no SQL injection).
+- Low stock: `stock_quantity <= low_stock_threshold` (each product has its own threshold).
+- `unit_price` is stored on each sale so old sales stay correct if the price changes later.
+- Seeding is idempotent: fixed ids + `INSERT OR IGNORE`; `--reset` rebuilds from scratch.
+- Query tools will open SQLite read-only and use parameterized SQL only.
 
 ## 5. MCP tools (8 tools, all read-only)
 
@@ -151,11 +144,11 @@ Tool inputs are validated by Pydantic through the type hints. Outputs are typed 
 
 | Tool | Input | Output |
 |------|-------|--------|
-| `list_categories` | none | `{categories: [{id, name, product_count}]}` |
-| `search_products` | `query: str` (1-100 chars), `category: str?`, `limit: int=10` (1-50) | `{count, products: [{id, sku, name, category, price, stock_quantity}]}` |
-| `get_product_details` | `product_id: int` (>0) | `{id, sku, name, description, category, price, stock_quantity, reorder_level, status, units_sold_30d}` |
+| `list_categories` | none | `{categories: [{category, product_count}]}` |
+| `search_products` | `query: str` (1-100 chars), `category: str?`, `limit: int=10` (1-50) | `{count, products: [{product_id, product_name, category, price, stock_quantity}]}` |
+| `get_product_details` | `product_id: int` (>0) | `{product_id, product_name, description, category, price, stock_quantity, low_stock_threshold, status, units_sold_30d}` |
 | `check_availability` | `product_id: int`, `quantity_needed: int=1` (>=1) | `{product_id, name, in_stock, stock_quantity, requested, can_fulfill, shortfall}` |
-| `get_low_stock_products` | `threshold: int?` (>=0), `limit: int=20` | `{count, threshold_used, products: [{id, name, stock_quantity, reorder_level, severity}]}` (severity: out_of_stock / critical / low) |
+| `get_low_stock_products` | `threshold: int?` (>=0), `limit: int=20` | `{count, threshold_used, products: [{product_id, product_name, stock_quantity, low_stock_threshold, severity}]}` (severity: out_of_stock / critical / low) |
 | `get_sales_summary` | `days: int=30` (1-365) | `{period_days, total_revenue, total_orders, units_sold, avg_order_value, top_products[5], revenue_by_category[]}` |
 | `get_inventory_summary` | none | `{total_products, total_units, total_stock_value, out_of_stock_count, low_stock_count, units_by_category[]}` |
 

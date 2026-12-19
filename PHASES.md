@@ -3,7 +3,7 @@
 | # | Phase | Output | Status |
 |---|-------|--------|--------|
 | 1 | Architecture & design | ARCHITECTURE.md + folder skeleton | DONE (awaiting approval) |
-| 2 | Project setup + database | schema.sql, seed data, config, DB helper | todo |
+| 2 | Project setup + database | schema, seed data, config, DB helpers, 43 tests | DONE |
 | 3 | MCP server core | FastMCP server + product tools | todo |
 | 4 | Stock & report tools | availability, low stock, summaries | todo |
 | 5 | MCP client | stdio connection, list/call tools | todo |

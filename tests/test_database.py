@@ -1,4 +1,210 @@
-"""Pytest tests.
+"""Phase 2 tests: schema, seeding, validation, queries and error handling."""
 
-Status: placeholder - implemented in Phase 8.
-"""
+import sqlite3
+
+import pytest
+
+from inventory_mcp.database import queries
+from inventory_mcp.database.connection import execute, fetch_all, fetch_one, get_connection
+from inventory_mcp.database.seed import SAMPLE_PRODUCTS, SAMPLE_SALES_COUNT, initialize_database
+from inventory_mcp.errors import DatabaseError, InvalidInputError, ProductNotFoundError
+
+
+# ---------- schema & seeding ----------
+def test_tables_and_columns_exist(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        products = [c["name"] for c in fetch_all(conn, "PRAGMA table_info(products)")]
+        sales = [c["name"] for c in fetch_all(conn, "PRAGMA table_info(sales)")]
+    assert products == ["product_id", "product_name", "category", "description", "price",
+                        "stock_quantity", "low_stock_threshold"]
+    assert sales == ["sale_id", "product_id", "quantity_sold", "unit_price", "total_amount", "sale_date"]
+
+
+def test_seed_inserts_expected_rows(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        assert fetch_one(conn, "SELECT COUNT(*) AS n FROM products")["n"] == len(SAMPLE_PRODUCTS)
+        assert fetch_one(conn, "SELECT COUNT(*) AS n FROM sales")["n"] == SAMPLE_SALES_COUNT
+
+
+def test_seeding_twice_creates_no_duplicates(db_path):
+    second = initialize_database(db_path)
+    third = initialize_database(db_path)
+    assert second["products_added"] == 0 and second["sales_added"] == 0
+    assert third["total_products"] == len(SAMPLE_PRODUCTS)
+    assert third["total_sales"] == SAMPLE_SALES_COUNT
+
+
+def test_reseed_keeps_changed_stock_but_reset_restores_it(db_path):
+    with get_connection(db_path) as conn:
+        execute(conn, "UPDATE products SET stock_quantity = 999 WHERE product_id = 1")
+    initialize_database(db_path)  # normal re-run must not overwrite our change
+    with get_connection(db_path, read_only=True) as conn:
+        assert queries.get_product_by_id(conn, 1)["stock_quantity"] == 999
+    initialize_database(db_path, reset=True)  # reset restores sample data
+    with get_connection(db_path, read_only=True) as conn:
+        assert queries.get_product_by_id(conn, 1)["stock_quantity"] == 14
+
+
+def test_sales_totals_are_consistent_and_reference_real_products(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        bad = fetch_all(conn, "SELECT sale_id FROM sales WHERE abs(total_amount - quantity_sold * unit_price) >= 0.005")
+        orphans = fetch_all(conn, "SELECT s.sale_id FROM sales s LEFT JOIN products p USING (product_id) WHERE p.product_id IS NULL")
+    assert bad == [] and orphans == []
+
+
+# ---------- constraints ----------
+def test_database_rejects_negative_price(db_path):
+    with pytest.raises(DatabaseError):
+        with get_connection(db_path) as conn:
+            execute(conn, "INSERT INTO products (product_name, category, price) VALUES ('X', 'Y', -1)")
+
+
+def test_database_rejects_duplicate_product_name(db_path):
+    with pytest.raises(DatabaseError):
+        with get_connection(db_path) as conn:
+            execute(conn, "INSERT INTO products (product_name, category, price) VALUES ('Dell XPS 13 Laptop', 'Laptops', 1)")
+
+
+def test_database_rejects_sale_for_unknown_product(db_path):
+    with pytest.raises(DatabaseError):
+        with get_connection(db_path) as conn:
+            execute(conn, "INSERT INTO sales (product_id, quantity_sold, unit_price, total_amount, sale_date) "
+                          "VALUES (9999, 1, 10, 10, '2026-01-01')")
+
+
+def test_database_rejects_wrong_total_and_bad_date(db_path):
+    with pytest.raises(DatabaseError):
+        with get_connection(db_path) as conn:
+            execute(conn, "INSERT INTO sales (product_id, quantity_sold, unit_price, total_amount, sale_date) "
+                          "VALUES (1, 2, 10, 99, '2026-01-01')")
+    with pytest.raises(DatabaseError):
+        with get_connection(db_path) as conn:
+            execute(conn, "INSERT INTO sales (product_id, quantity_sold, unit_price, total_amount, sale_date) "
+                          "VALUES (1, 1, 10, 10, 'yesterday')")
+
+
+def test_failed_write_is_rolled_back(db_path):
+    with pytest.raises(DatabaseError):
+        with get_connection(db_path) as conn:
+            execute(conn, "UPDATE products SET stock_quantity = 0 WHERE product_id = 1")
+            execute(conn, "UPDATE products SET price = -5 WHERE product_id = 2")  # violates CHECK
+    with get_connection(db_path, read_only=True) as conn:
+        assert queries.get_product_by_id(conn, 1)["stock_quantity"] == 14  # first update undone
+
+
+# ---------- connection errors ----------
+def test_read_only_connection_cannot_write(db_path):
+    with pytest.raises(DatabaseError):
+        with get_connection(db_path, read_only=True) as conn:
+            execute(conn, "UPDATE products SET price = 1 WHERE product_id = 1")
+
+
+def test_missing_database_gives_clear_error(tmp_path):
+    with pytest.raises(DatabaseError, match="not found"):
+        with get_connection(tmp_path / "nope.db", read_only=True):
+            pass
+
+
+# ---------- queries ----------
+def test_search_products_by_name_description_and_category(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        assert [p["product_name"] for p in queries.search_products(conn, "macbook")] == ["Apple MacBook Air 13-inch"]
+        assert len(queries.search_products(conn, "wireless")) >= 3  # matches descriptions too
+        audio = queries.search_products(conn, "audio")
+        assert audio and all(p["category"] == "Audio" for p in audio)
+        assert queries.search_products(conn, "mouse", category="accessories")  # case-insensitive category
+        assert queries.search_products(conn, "mouse", category="Laptops") == []
+        assert queries.search_products(conn, "zzz-no-match") == []
+
+
+def test_search_treats_percent_as_plain_text(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        assert queries.search_products(conn, "%") == []  # no product contains a literal %
+
+
+def test_search_respects_limit(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        assert len(queries.search_products(conn, "a", limit=3)) == 3
+
+
+def test_get_product_by_id(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        product = queries.get_product_by_id(conn, 3)
+        assert product["product_name"] == "Apple MacBook Air 13-inch"
+        assert product["price"] == 1099.00
+        with pytest.raises(ProductNotFoundError):
+            queries.get_product_by_id(conn, 9999)
+
+
+def test_list_categories(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        cats = {c["category"]: c["product_count"] for c in queries.list_categories(conn)}
+    assert cats["Laptops"] == 4 and sum(cats.values()) == len(SAMPLE_PRODUCTS)
+
+
+def test_low_stock_uses_each_products_threshold(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        low = queries.get_low_stock_products(conn)
+    ids = {p["product_id"] for p in low}
+    assert {3, 6, 7, 12, 15, 17, 19, 24, 28} == ids
+    assert all(p["stock_quantity"] <= p["low_stock_threshold"] for p in low)
+    assert low[0]["stock_quantity"] == 0  # most urgent first
+
+
+def test_low_stock_with_custom_threshold(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        out_of_stock = queries.get_low_stock_products(conn, threshold=0)
+    assert {p["product_id"] for p in out_of_stock} == {7, 17}
+
+
+def test_sales_for_product_and_totals(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        sales = queries.get_sales_for_product(conn, 14)
+        assert sales and all(s["product_id"] == 14 for s in sales)
+        assert sales == sorted(sales, key=lambda s: s["sale_date"], reverse=True)
+        with pytest.raises(ProductNotFoundError):
+            queries.get_sales_for_product(conn, 9999)
+        totals = queries.get_sales_totals(conn, days=365)
+        assert totals["total_sales"] == SAMPLE_SALES_COUNT and totals["total_revenue"] > 0
+        assert queries.get_sales_totals(conn, days=7)["total_sales"] < totals["total_sales"]
+
+
+# ---------- input validation ----------
+@pytest.mark.parametrize("bad_query", ["", "   ", None, 123, "x" * 101])
+def test_search_rejects_bad_query(db_path, bad_query):
+    with get_connection(db_path, read_only=True) as conn:
+        with pytest.raises(InvalidInputError):
+            queries.search_products(conn, bad_query)
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1, 51, "10", 2.5, True])
+def test_search_rejects_bad_limit(db_path, bad_limit):
+    with get_connection(db_path, read_only=True) as conn:
+        with pytest.raises(InvalidInputError):
+            queries.search_products(conn, "mouse", limit=bad_limit)
+
+
+@pytest.mark.parametrize("bad_id", [0, -5, "1", None, 1.5, True])
+def test_get_product_rejects_bad_id(db_path, bad_id):
+    with get_connection(db_path, read_only=True) as conn:
+        with pytest.raises(InvalidInputError):
+            queries.get_product_by_id(conn, bad_id)
+
+
+@pytest.mark.parametrize("bad_days", [0, 366, -1, "30"])
+def test_sales_totals_rejects_bad_days(db_path, bad_days):
+    with get_connection(db_path, read_only=True) as conn:
+        with pytest.raises(InvalidInputError):
+            queries.get_sales_totals(conn, days=bad_days)
+
+
+def test_low_stock_rejects_negative_threshold(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        with pytest.raises(InvalidInputError):
+            queries.get_low_stock_products(conn, threshold=-1)
+
+
+def test_sql_injection_attempt_is_harmless(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        assert queries.search_products(conn, "'; DROP TABLE products; --") == []
+        assert len(queries.search_products(conn, "mouse")) > 0  # table still there
