@@ -4,8 +4,8 @@
 |---|-------|--------|--------|
 | 1 | Architecture & design | ARCHITECTURE.md + folder skeleton | DONE (awaiting approval) |
 | 2 | Project setup + database | schema, seed data, config, DB helpers, 43 tests | DONE |
-| 3 | MCP server core | FastMCP server + product tools | todo |
-| 4 | Stock & report tools | availability, low stock, summaries | todo |
+| 3 | MCP server | FastMCP `mcp_server.py` with 5 tools, discovery + demo client, 97 tests | DONE |
+| 4 | Extra tools / hardening | optional: list_categories, inventory summary, extra checks | todo (core tools already built in Phase 3) |
 | 5 | MCP client | stdio connection, list/call tools | todo |
 | 6 | LLM agent loop | natural-language -> tool calls -> answer | todo |
 | 7 | CLI + error handling polish | interactive chat, friendly errors | todo |

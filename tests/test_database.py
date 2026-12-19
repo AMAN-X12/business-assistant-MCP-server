@@ -106,10 +106,11 @@ def test_missing_database_gives_clear_error(tmp_path):
 
 
 # ---------- queries ----------
-def test_search_products_by_name_description_and_category(db_path):
+def test_search_products_by_name_and_category(db_path):
     with get_connection(db_path, read_only=True) as conn:
         assert [p["product_name"] for p in queries.search_products(conn, "macbook")] == ["Apple MacBook Air 13-inch"]
-        assert len(queries.search_products(conn, "wireless")) >= 3  # matches descriptions too
+        assert [p["product_name"] for p in queries.search_products(conn, "wireless")] == ["Logitech M185 Wireless Mouse"]
+        assert queries.search_products(conn, "ultrabook") == []  # only appears in a description: not searched
         audio = queries.search_products(conn, "audio")
         assert audio and all(p["category"] == "Audio" for p in audio)
         assert queries.search_products(conn, "mouse", category="accessories")  # case-insensitive category

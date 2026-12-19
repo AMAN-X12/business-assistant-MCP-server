@@ -23,3 +23,7 @@ class DatabaseError(InventoryError):
 
 class ConfigError(InventoryError):
     """A required setting (for example the API key) is missing."""
+
+
+class AmbiguousProductError(InventoryError):
+    """A product name matched more than one product, so the caller must be more specific."""

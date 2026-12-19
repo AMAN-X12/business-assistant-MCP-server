@@ -4,6 +4,9 @@ Every function either returns a cleaned value or raises InvalidInputError with a
 message that is safe to show to a user (or an LLM).
 """
 
+import re
+from datetime import date
+
 from inventory_mcp.errors import InvalidInputError
 
 
@@ -43,3 +46,17 @@ def require_in_range(value, name: str, minimum: int, maximum: int) -> int:
     if not _is_int(value) or not (minimum <= value <= maximum):
         raise InvalidInputError(f"{name} must be a whole number between {minimum} and {maximum} (got {value!r}).")
     return value
+
+
+def require_iso_date(value, name: str) -> str:
+    """Accept only real calendar dates written as YYYY-MM-DD (e.g. 2026-12-01)."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value.strip()):
+        raise InvalidInputError(f"{name} must be a date in YYYY-MM-DD format (got {value!r}).")
+    try:
+        return date.fromisoformat(value.strip()).isoformat()
+    except ValueError:
+        raise InvalidInputError(f"{name} is not a real calendar date (got {value!r}).") from None
+
+
+def optional_iso_date(value, name: str) -> str | None:
+    return None if value is None else require_iso_date(value, name)

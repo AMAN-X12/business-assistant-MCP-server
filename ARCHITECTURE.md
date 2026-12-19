@@ -51,6 +51,7 @@ inventory-mcp-assistant/
 ├── scripts/
 │   ├── seed_db.py             # create + fill the database
 │   └── inspect_db.py          # print a database overview
+├── mcp_server.py              # FastMCP server: registers the tools, runs over stdio
 ├── inventory_mcp/
 │   ├── config.py              # reads .env
 │   ├── errors.py              # shared exceptions
@@ -60,10 +61,8 @@ inventory-mcp-assistant/
 │   │   ├── connection.py      # get_connection(), fetch_all/fetch_one/execute
 │   │   ├── queries.py         # reusable read queries
 │   │   └── seed.py            # idempotent sample data
-│   ├── server/                # ===== MCP SERVER =====
-│   │   ├── main.py            # FastMCP("inventory"), registers tools, mcp.run()
-│   │   ├── schemas.py         # Pydantic output models
-│   │   ├── tools/             # product_tools / stock_tools / report_tools
+│   ├── server/                # ===== MCP SERVER LOGIC =====
+│   │   ├── schemas.py         # Pydantic output models (tool output schemas)
 │   │   └── services/          # product_service / stock_service / report_service
 │   └── client/                # ===== MCP CLIENT =====
 │       ├── mcp_client.py      # stdio_client + ClientSession
@@ -212,3 +211,19 @@ Setup: Python 3.10+; venv; `pip install -r requirements-dev.txt`; copy `.env.exa
 - OK with Anthropic as the LLM provider? (Swappable: only `llm_agent.py` changes.)
 - OK with 8 read-only tools, or should a write tool (e.g. `record_sale`) be added later?
 - Any preferred domain for sample data (electronics store assumed)?
+
+## 10. Phase 3 notes (implemented MCP server)
+
+- `mcp_server.py` (project root) is the single entry point: it creates `FastMCP("inventory-assistant")`,
+  registers 5 read-only tools with `@mcp.tool()`, and calls `mcp.run(transport="stdio")`.
+- Tools are thin: they call a service function through `_run()`, which converts every failure into a
+  `ToolError` (client sees `isError: true`). Unexpected/database errors are logged to stderr and replaced
+  by a generic message, so paths and SQL never leak.
+- Tool arguments are validated twice: by Pydantic (`Field(ge=1, le=50, pattern=...)` - also published in the
+  tool's JSON schema) and by the service layer (`validation.py`).
+- Results are Pydantic models, so each tool advertises an `outputSchema` and returns `structuredContent`.
+- `search_products` matches product name or category (not descriptions) - predictable results.
+- `check_stock` takes `product_id` OR `product_name` (exact match wins, otherwise a unique partial match;
+  several matches -> error listing the candidates).
+- `get_sales_summary` has optional inclusive `start_date` / `end_date` (YYYY-MM-DD); no dates = all sales.
+- The Phase 1 tools `list_categories`, `get_inventory_summary` and `check_availability(quantity)` are not built yet.

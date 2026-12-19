@@ -9,8 +9,9 @@ import sqlite3
 from datetime import date, timedelta
 
 from inventory_mcp.database.connection import fetch_all, fetch_one
-from inventory_mcp.errors import ProductNotFoundError
+from inventory_mcp.errors import InvalidInputError, ProductNotFoundError
 from inventory_mcp.validation import (
+    optional_iso_date,
     optional_text,
     require_in_range,
     require_non_negative_int,
@@ -27,7 +28,7 @@ def _escape_like(text: str) -> str:
 
 
 def search_products(conn: sqlite3.Connection, query: str, category: str | None = None, limit: int = 10) -> list[dict]:
-    """Find products whose name, description or category contains `query` (case-insensitive)."""
+    """Find products whose name or category contains `query` (case-insensitive, partial match)."""
     query = require_text(query, "query")
     category = optional_text(category, "category")
     limit = require_in_range(limit, "limit", 1, 50)
@@ -35,9 +36,9 @@ def search_products(conn: sqlite3.Connection, query: str, category: str | None =
     pattern = f"%{_escape_like(query)}%"
     sql = (
         f"SELECT {PRODUCT_COLUMNS} FROM products "
-        "WHERE (product_name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')"
+        "WHERE (product_name LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')"
     )
-    params: list = [pattern, pattern, pattern]
+    params: list = [pattern, pattern]
     if category:
         sql += " AND category = ? COLLATE NOCASE"
         params.append(category)
@@ -97,3 +98,70 @@ def get_sales_totals(conn: sqlite3.Connection, days: int = 30) -> dict:
         (since,),
     )
     return {"period_days": days, "since": since, **row}
+
+
+def find_products_by_name(conn: sqlite3.Connection, name: str, limit: int = 10) -> list[dict]:
+    """Look a product up by name. An exact (case-insensitive) match wins; otherwise partial matches."""
+    name = require_text(name, "product_name")
+    exact = fetch_all(
+        conn,
+        f"SELECT {PRODUCT_COLUMNS} FROM products WHERE product_name = ? COLLATE NOCASE LIMIT ?",
+        (name, limit),
+    )
+    if exact:
+        return exact
+    return fetch_all(
+        conn,
+        f"SELECT {PRODUCT_COLUMNS} FROM products WHERE product_name LIKE ? ESCAPE '\\' ORDER BY product_name LIMIT ?",
+        (f"%{_escape_like(name)}%", limit),
+    )
+
+
+def get_product_sales_stats(conn: sqlite3.Connection, product_id: int) -> dict:
+    """All-time units sold, revenue and last sale date for one product."""
+    return fetch_one(
+        conn,
+        "SELECT COALESCE(SUM(quantity_sold), 0) AS total_units_sold, "
+        "ROUND(COALESCE(SUM(total_amount), 0), 2) AS total_revenue, "
+        "MAX(sale_date) AS last_sale_date FROM sales WHERE product_id = ?",
+        (product_id,),
+    )
+
+
+def _date_range(start_date: str | None, end_date: str | None) -> tuple[str | None, str | None]:
+    start = optional_iso_date(start_date, "start_date")
+    end = optional_iso_date(end_date, "end_date")
+    if start and end and start > end:
+        raise InvalidInputError("start_date must not be later than end_date.")
+    return start, end
+
+
+# `(? IS NULL OR sale_date >= ?)` lets one SQL statement handle "no filter" and "filter" safely.
+_DATE_FILTER = "(? IS NULL OR s.sale_date >= ?) AND (? IS NULL OR s.sale_date <= ?)"
+
+
+def get_sales_overview(conn: sqlite3.Connection, start_date: str | None = None, end_date: str | None = None) -> dict:
+    """Totals for all sales, optionally limited to start_date..end_date (inclusive)."""
+    start, end = _date_range(start_date, end_date)
+    row = fetch_one(
+        conn,
+        "SELECT ROUND(COALESCE(SUM(s.total_amount), 0), 2) AS total_revenue, "
+        "COALESCE(SUM(s.quantity_sold), 0) AS total_units_sold, "
+        "COUNT(*) AS total_transactions, COUNT(DISTINCT s.product_id) AS products_sold "
+        f"FROM sales s WHERE {_DATE_FILTER}",
+        (start, start, end, end),
+    )
+    return {"start_date": start, "end_date": end, **row}
+
+
+def get_sales_by_product(conn: sqlite3.Connection, start_date: str | None = None, end_date: str | None = None) -> list[dict]:
+    """Sales grouped by product, best revenue first."""
+    start, end = _date_range(start_date, end_date)
+    return fetch_all(
+        conn,
+        "SELECT p.product_id, p.product_name, p.category, SUM(s.quantity_sold) AS units_sold, "
+        "ROUND(SUM(s.total_amount), 2) AS revenue, COUNT(*) AS transactions "
+        "FROM sales s JOIN products p ON p.product_id = s.product_id "
+        f"WHERE {_DATE_FILTER} GROUP BY p.product_id ORDER BY revenue DESC, p.product_name",
+        (start, start, end, end),
+    )
