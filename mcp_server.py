@@ -21,7 +21,7 @@ from typing import Annotated
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from inventory_mcp.config import get_db_path
 from inventory_mcp.errors import (
@@ -52,6 +52,16 @@ mcp = FastMCP(
         "you only know a product name or category."
     ),
 )
+
+def _reject_bool(value):
+    """Pydantic would silently turn true/false into 1/0 for integer fields; that is never intended."""
+    if isinstance(value, bool):
+        raise ValueError("must be a whole number, not true/false")
+    return value
+
+
+# Put this AFTER Field(...) in Annotated[...]: the JSON schema sent to clients stays {"type": "integer", "minimum": ...}.
+NO_BOOL = BeforeValidator(_reject_bool)
 
 # Every tool only reads data and has no side effects. Clients can use these hints.
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -84,7 +94,7 @@ def search_products(
                                 description="Text to look for in the product name or category, e.g. 'mouse' or 'laptop'. Partial words work.")],
     category: Annotated[str | None, Field(max_length=100,
                                           description="Optional exact category to narrow results, e.g. 'Audio'.")] = None,
-    limit: Annotated[int, Field(ge=1, le=50, description="Maximum number of products to return.")] = 10,
+    limit: Annotated[int, Field(ge=1, le=50, description="Maximum number of products to return."), NO_BOOL] = 10,
 ) -> SearchProductsResult:
     """Search the product catalog by name or category (case-insensitive, partial matching).
 
@@ -96,7 +106,7 @@ def search_products(
 
 @mcp.tool(annotations=READ_ONLY)
 def get_product_details(
-    product_id: Annotated[int, Field(ge=1, description="The product's numeric id (see search_products).")],
+    product_id: Annotated[int, Field(ge=1, description="The product's numeric id (see search_products)."), NO_BOOL],
 ) -> ProductDetails:
     """Get everything known about one product: description, price, stock, low-stock threshold,
     stock status, and its all-time sales (units, revenue, last sale date).
@@ -108,7 +118,7 @@ def get_product_details(
 
 @mcp.tool(annotations=READ_ONLY)
 def check_stock(
-    product_id: Annotated[int | None, Field(ge=1, description="Product id. Provide this OR product_name.")] = None,
+    product_id: Annotated[int | None, Field(ge=1, description="Product id. Provide this OR product_name."), NO_BOOL] = None,
     product_name: Annotated[str | None, Field(min_length=1, max_length=100,
                                               description="Product name (exact or unique partial). Provide this OR product_id.")] = None,
 ) -> StockCheckResult:

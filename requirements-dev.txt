@@ -1,3 +1,5 @@
 -r requirements.txt
 pytest>=8.0
 pytest-asyncio>=0.23
+pytest-timeout>=2.3   # a hung server subprocess fails the test instead of freezing the run
+pytest-cov>=5.0       # optional: coverage report

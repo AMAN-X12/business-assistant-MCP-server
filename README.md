@@ -19,9 +19,6 @@ A natural-language assistant for a small business. It talks to a real MCP server
     python scripts/inspect_db.py       # overview
     python -m sqlite3 data/inventory.db "SELECT * FROM products LIMIT 5"
 
-## Tests
-
-    python -m pytest -v
 
 ## MCP server
 
@@ -47,3 +44,14 @@ Tools: `search_products`, `get_product_details`, `check_stock`, `get_low_stock_p
     python scripts/offline_demo.py           # watch the loop with NO API key (scripted stand-in LLM)
 
 Settings (in `.env`, never in code): `GEMINI_API_KEY`, `GEMINI_MODEL`.
+
+## Tests
+
+    python -m pytest                          # everything (~2 min: many tests start a real server)
+    python -m pytest -m "not integration"     # fast subset, no server subprocess (~13 s)
+    python -m pytest --cov                    # with coverage (also measures the server subprocess)
+    python -m pytest tests/test_known_data.py # one area
+
+Tests never touch `data/inventory.db`: `tests/conftest.py` redirects every database access to temporary
+databases and fails the run if the real file changes. No test calls the real Gemini API (it is mocked).
+See `tests/README.md` for what each file verifies.

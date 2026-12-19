@@ -9,7 +9,7 @@
 | 5 | MCP client | `mcp_client.py`: stdio connection, discovery, calls, error handling, CLI, 31 tests | DONE (built early, before Phase 4) |
 | 6 | LLM agent (Gemini) | `agent.py`: tool-calling loop over MCP, CLI chat, 48 tests | DONE |
 | 7 | CLI + error handling polish | basic chat CLI is in agent.py; polish remaining | partly done |
-| 8 | Pytest suite | unit + real MCP integration tests | todo |
+| 8 | Pytest suite | 341 tests: unit, real-MCP integration, mocked-Gemini full stack, hand-verified data; 95% coverage | DONE |
 | 9 | Docs & final review | README, demo script, assessment notes | todo |
 
 When continuing in a new chat/account: upload this zip and say "Continue from Phase N".

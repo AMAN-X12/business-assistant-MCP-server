@@ -209,3 +209,65 @@ def test_sql_injection_attempt_is_harmless(db_path):
     with get_connection(db_path, read_only=True) as conn:
         assert queries.search_products(conn, "'; DROP TABLE products; --") == []
         assert len(queries.search_products(conn, "mouse")) > 0  # table still there
+
+
+# ---------- command-line entry points (seed_db.py / inspect_db.py) ----------
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from inventory_mcp.database.seed import main as seed_main
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_seed_cli_creates_database_and_is_repeatable(tmp_path, capsys):
+    db = tmp_path / "cli.db"
+    assert seed_main(["--db-path", str(db)]) == 0
+    first = capsys.readouterr().out
+    assert "Products added: 30 (total 30)" in first and "Sales added:    150 (total 150)" in first
+    assert seed_main(["--db-path", str(db)]) == 0
+    second = capsys.readouterr().out
+    assert "Products added: 0 (total 30)" in second and "Sales added:    0 (total 150)" in second
+
+
+def test_seed_cli_reset_restores_original_data(tmp_path, capsys):
+    db = tmp_path / "cli.db"
+    seed_main(["--db-path", str(db)])
+    with get_connection(db) as conn:
+        execute(conn, "DELETE FROM sales")
+        execute(conn, "UPDATE products SET stock_quantity = 999")
+    capsys.readouterr()
+    assert seed_main(["--db-path", str(db), "--reset"]) == 0
+    assert "Sales added:    150 (total 150)" in capsys.readouterr().out
+    with get_connection(db, read_only=True) as conn:
+        assert queries.get_product_by_id(conn, 1)["stock_quantity"] == 14
+
+
+def test_seed_cli_reports_unwritable_location_without_traceback(tmp_path, capsys):
+    blocker = tmp_path / "a-file"
+    blocker.write_text("not a folder")
+    assert seed_main(["--db-path", str(blocker / "sub" / "x.db")]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.startswith("ERROR:") and "Traceback" not in captured.err
+
+
+def run_script(script, db):
+    env = {**os.environ, "DB_PATH": str(db)}
+    return subprocess.run([sys.executable, f"scripts/{script}"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_scripts_work_end_to_end_on_a_temporary_database(tmp_path):
+    db = tmp_path / "scripts.db"
+    seeded = run_script("seed_db.py", db)
+    assert seeded.returncode == 0 and "Products added: 30" in seeded.stdout
+    inspected = run_script("inspect_db.py", db)
+    assert inspected.returncode == 0
+    for expected in ("products", "sales", "Low-stock products:", "Google Pixel 8", "Last 30 days:"):
+        assert expected in inspected.stdout
+
+
+def test_inspect_script_reports_missing_database_cleanly(tmp_path):
+    result = run_script("inspect_db.py", tmp_path / "missing.db")
+    assert result.returncode == 1 and "Database file not found" in result.stderr and "Traceback" not in result.stderr
