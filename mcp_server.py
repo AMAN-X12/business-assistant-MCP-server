@@ -14,6 +14,7 @@ All tools are read-only and use the existing SQLite database (path comes from
 """
 
 import logging
+import os
 import sys
 from typing import Annotated
 
@@ -38,11 +39,13 @@ from inventory_mcp.server.schemas import (
 )
 from inventory_mcp.server.services import product_service, report_service, stock_service
 
-logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+LOG_LEVEL = os.getenv("LOG_LEVEL", "WARNING").upper()  # set LOG_LEVEL=INFO in .env to see request logs
+logging.basicConfig(level=LOG_LEVEL, stream=sys.stderr, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("inventory_mcp.server")
 
 mcp = FastMCP(
     "inventory-assistant",
+    log_level=LOG_LEVEL if LOG_LEVEL in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL") else "WARNING",
     instructions=(
         "Read-only tools for a small electronics business: search products, view product details, "
         "check stock, list low-stock products and summarize sales. Use search_products first when "
@@ -146,7 +149,7 @@ def get_sales_summary(
 def main() -> None:
     if not get_db_path().exists():
         logger.warning("Database file not found. Run: python scripts/seed_db.py")
-    logger.info("Starting inventory MCP server (stdio transport)")
+    logger.info("Starting inventory MCP server (stdio transport)")  # shown only with LOG_LEVEL=INFO
     mcp.run(transport="stdio")
 
 

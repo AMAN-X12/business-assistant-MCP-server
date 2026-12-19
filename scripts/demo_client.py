@@ -1,61 +1,102 @@
-"""Demo: an MCP client discovers the server's tools and calls every one of them.
+"""Demonstration / smoke test of mcp_client.py against the real inventory server.
+
+Shows: connection, dynamic tool discovery, successful tool execution, invalid calls,
+and connection failure handling. Exits with code 0 only if every check passes.
 
 Usage (project root):  python scripts/demo_client.py
 (Run `python scripts/seed_db.py` first so the database exists.)
 """
 
 import asyncio
-import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from inventory_mcp.client.mcp_client import open_session, result_text  # noqa: E402
+from mcp_client import (  # noqa: E402
+    InvalidToolArgumentsError,
+    MCPClient,
+    MCPClientError,
+    ServerConnectionError,
+    UnknownToolError,
+    format_result,
+    format_tools,
+)
+
+# Example arguments for tools we know how to demonstrate. This is demo data only:
+# the client itself has no knowledge of any tool - it works with whatever the server advertises.
+EXAMPLE_CALLS = {
+    "search_products": {"query": "mouse"},
+    "get_product_details": {"product_id": 3},
+    "check_stock": {"product_name": "macbook"},
+    "get_low_stock_products": {},
+    "get_sales_summary": {"start_date": "2026-12-01"},
+}
+
+results: list[tuple[str, bool]] = []
 
 
-async def call(session, tool: str, arguments: dict, max_chars: int = 900) -> None:
-    print(f"\n>>> {tool}({json.dumps(arguments)})")
-    result = await session.call_tool(tool, arguments)
-    if result.isError:
-        print(f"    ERROR RESULT -> {result_text(result).splitlines()[0]}")
-        return
-    text = json.dumps(result.structuredContent, indent=2)
-    print(text if len(text) <= max_chars else text[:max_chars] + "\n    ... (truncated)")
+def check(label: str, condition: bool) -> None:
+    results.append((label, condition))
+    print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
 
 
 async def main() -> None:
-    async with open_session() as session:
-        tools = (await session.list_tools()).tools
-        print("DISCOVERED TOOLS:", ", ".join(t.name for t in tools))
+    print("1) CONNECT")
+    async with MCPClient() as client:
+        check(f"connected to '{client.server_name}' v{client.server_version}", client.is_connected)
 
-        print("\n===== 1. search_products =====")
-        await call(session, "search_products", {"query": "mouse"})
-        await call(session, "search_products", {"query": "a", "category": "Audio", "limit": 2})
-        await call(session, "search_products", {"query": "no-such-product"})  # empty, not an error
+        print("\n2) DISCOVER TOOLS (from the server, nothing hard-coded)\n")
+        print(format_tools(client.tools))
+        check("server advertised at least one tool", len(client.tools) > 0)
 
-        print("\n===== 2. get_product_details =====")
-        await call(session, "get_product_details", {"product_id": 3})
-        await call(session, "get_product_details", {"product_id": 9999})  # error: not found
+        print("\n3) EXECUTE TOOLS")
+        discovered = {t.name for t in client.tools}
+        for name, arguments in EXAMPLE_CALLS.items():
+            if name not in discovered:
+                print(f"\n  (skipping {name}: not offered by this server)")
+                continue
+            print(f"\n>>> {name}({arguments})")
+            result = await client.call_tool(name, arguments)
+            print(format_result(result, max_rows=5))
+            check(f"{name} succeeded", not result.is_error)
 
-        print("\n===== 3. check_stock =====")
-        await call(session, "check_stock", {"product_id": 7})
-        await call(session, "check_stock", {"product_name": "macbook"})
-        await call(session, "check_stock", {"product_name": "logitech"})  # error: ambiguous
-        await call(session, "check_stock", {})  # error: nothing provided
+        print("\n4) INVALID CALLS")
+        for label, coro_args, expected in [
+            ("unknown tool name", ("check_stok", {"product_id": 1}), UnknownToolError),
+            ("missing required argument", ("get_product_details", {}), InvalidToolArgumentsError),
+            ("wrong argument type", ("get_product_details", {"product_id": "three"}), InvalidToolArgumentsError),
+            ("unknown argument", ("get_product_details", {"product_id": 1, "colour": "red"}), InvalidToolArgumentsError),
+        ]:
+            try:
+                await client.call_tool(*coro_args)
+                check(f"{label} -> rejected", False)
+            except expected as exc:
+                print(f"  {type(exc).__name__}: {exc}")
+                check(f"{label} -> rejected by client ({expected.__name__})", True)
 
-        print("\n===== 4. get_low_stock_products =====")
-        await call(session, "get_low_stock_products", {}, max_chars=700)
+        print("\n  Server-side error (valid call, but product does not exist):")
+        result = await client.call_tool("get_product_details", {"product_id": 9999})
+        print("  " + format_result(result))
+        check("nonexistent product -> error result, connection still usable", result.is_error and client.is_connected)
 
-        print("\n===== 5. get_sales_summary =====")
-        await call(session, "get_sales_summary", {}, max_chars=700)
-        await call(session, "get_sales_summary", {"start_date": "2026-12-01", "end_date": "2026-12-31"}, max_chars=500)
-        await call(session, "get_sales_summary", {"start_date": "12/01/2026"})  # error: bad date
+    check("connection closed after the `async with` block", not client.is_connected)
+
+    print("\n5) CONNECTION FAILURE")
+    try:
+        async with MCPClient(args=["/no/such/server.py"]):
+            check("missing server script -> error", False)
+    except ServerConnectionError as exc:
+        print(f"  ServerConnectionError: {exc}")
+        check("missing server script -> ServerConnectionError", True)
 
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except Exception as exc:
-        print(f"ERROR: could not talk to the MCP server: {exc}", file=sys.stderr)
+    except MCPClientError as exc:
+        print(f"\nERROR: {exc}", file=sys.stderr)
         sys.exit(1)
+    failed = [label for label, ok in results if not ok]
+    print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")
+    sys.exit(1 if failed else 0)

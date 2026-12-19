@@ -52,6 +52,7 @@ inventory-mcp-assistant/
 │   ├── seed_db.py             # create + fill the database
 │   └── inspect_db.py          # print a database overview
 ├── mcp_server.py              # FastMCP server: registers the tools, runs over stdio
+├── mcp_client.py              # MCP client (SDK stdio client) + CLI; independent of the server code
 ├── inventory_mcp/
 │   ├── config.py              # reads .env
 │   ├── errors.py              # shared exceptions
@@ -64,8 +65,7 @@ inventory-mcp-assistant/
 │   ├── server/                # ===== MCP SERVER LOGIC =====
 │   │   ├── schemas.py         # Pydantic output models (tool output schemas)
 │   │   └── services/          # product_service / stock_service / report_service
-│   └── client/                # ===== MCP CLIENT =====
-│       ├── mcp_client.py      # stdio_client + ClientSession
+│   └── client/                # (later phases) LLM side of the client
 │       ├── llm_agent.py       # tool-use loop with the LLM
 │       └── cli.py             # interactive chat
 └── tests/
@@ -227,3 +227,19 @@ Setup: Python 3.10+; venv; `pip install -r requirements-dev.txt`; copy `.env.exa
   several matches -> error listing the candidates).
 - `get_sales_summary` has optional inclusive `start_date` / `end_date` (YYYY-MM-DD); no dates = all sales.
 - The Phase 1 tools `list_categories`, `get_inventory_summary` and `check_availability(quantity)` are not built yet.
+
+## 11. Phase 5 notes (implemented MCP client)
+
+- `mcp_client.py` imports nothing from `inventory_mcp` or `mcp_server`; it only knows how to *launch* a
+  server command. Proof in the tests: the same client discovers a completely different fake server's tools.
+- `MCPClient` = `stdio_client` + `ClientSession` held in an `AsyncExitStack`. `async with` guarantees the
+  session is closed and the server process stopped, also on errors (tested via the server's PID).
+- `connect()` does: spawn -> `initialize()` handshake -> `list_tools()` (with pagination) under a timeout.
+- `call_tool()` error model:
+  - tool ran but failed -> `ToolResult(is_error=True)` (the LLM can read it);
+  - call is wrong (unknown tool / missing, unknown or mistyped argument, checked against the discovered
+    JSON schema) -> `UnknownToolError` / `InvalidToolArgumentsError`, nothing is sent;
+  - connection problem (cannot start, timeout, server died) -> `ServerConnectionError`.
+- The SDK reports failures as nested `ExceptionGroup`s; the client unwraps them to one clear message.
+- Server log noise is quiet by default (`LOG_LEVEL=WARNING`).
+- Phase 6 will import `MCPClient`, convert `client.tools` to the LLM's tool format and use `ToolResult.to_text()`.

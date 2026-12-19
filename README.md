@@ -3,7 +3,7 @@
 A natural-language assistant for a small business. It talks to a real MCP server
 (FastMCP, official MCP Python SDK) that exposes inventory and sales tools backed by SQLite.
 
-**Status:** Phase 3 done (database + MCP server). See `ARCHITECTURE.md` and `PHASES.md`.
+**Status:** database, MCP server and MCP client done (LLM assistant next). See `ARCHITECTURE.md` and `PHASES.md`.
 
 ## Setup
 
@@ -25,8 +25,15 @@ A natural-language assistant for a small business. It talks to a real MCP server
 
 ## MCP server
 
-    python mcp_server.py               # start the server (stdio; normally a client starts it for you)
-    python scripts/list_tools.py       # tool discovery
-    python scripts/demo_client.py      # call every tool, including error cases
+    python mcp_server.py               # start the server by hand (a client normally starts it for you)
+
+## MCP client
+
+    python mcp_client.py list                          # discover tools: names, descriptions, parameters
+    python mcp_client.py list --schema                 # ...plus full JSON input schemas
+    python mcp_client.py call check_stock product_id=7
+    python mcp_client.py call search_products query=mouse limit=3
+    python mcp_client.py call get_sales_summary --json '{"start_date": "2026-12-01"}'
+    python scripts/demo_client.py                      # full demo + checks (discovery, calls, errors)
 
 Tools: `search_products`, `get_product_details`, `check_stock`, `get_low_stock_products`, `get_sales_summary`.

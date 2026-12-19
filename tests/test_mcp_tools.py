@@ -2,14 +2,22 @@
 
 import pytest
 
-from inventory_mcp.client.mcp_client import open_session, result_text
+from contextlib import asynccontextmanager
+
+from mcp_client import MCPClient, result_text
 
 EXPECTED_TOOLS = {"search_products", "get_product_details", "check_stock", "get_low_stock_products", "get_sales_summary"}
 
 
-def session_for(db_path):
-    """Open a client session against a server that uses the temporary test database."""
-    return open_session(env={"DB_PATH": str(db_path)})
+@asynccontextmanager
+async def session_for(db_path):
+    """Raw SDK session to a server that uses the temporary test database.
+
+    These tests deliberately bypass the client's own argument checks (MCPClient.call_tool)
+    so that the SERVER's validation and error handling are what is being tested.
+    """
+    async with MCPClient(env={"DB_PATH": str(db_path)}) as client:
+        yield client.session
 
 
 # ---------- discovery ----------
