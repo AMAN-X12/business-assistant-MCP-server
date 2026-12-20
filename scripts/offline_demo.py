@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agent import InventoryAgent, Message, ToolCall, format_trace  # noqa: E402
-from mcp_client import MCPClient  # noqa: E402
+from mcp_client import MCPClient, forward_env  # noqa: E402
 
 
 class StandInLLM:
@@ -85,7 +85,7 @@ QUESTIONS = [
 
 
 async def main() -> None:
-    async with MCPClient() as mcp:
+    async with MCPClient(env=forward_env("DB_PATH")) as mcp:
         agent = InventoryAgent(mcp, StandInLLM(), on_event=print)
         print(f"MCP server '{mcp.server_name}' connected, tools discovered: {[t.name for t in mcp.tools]}\n")
         for question in QUESTIONS:

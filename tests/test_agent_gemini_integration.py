@@ -19,11 +19,11 @@ from types import SimpleNamespace
 import pytest
 from google.genai import errors, types
 
-from agent import (AgentConnectionError, AgentError, GeminiBackend, InventoryAgent, LLMError, build_system_prompt,
+from agent import (AgentConnectionError, GeminiBackend, InventoryAgent, LLMError, build_system_prompt,
                    format_trace)
 from inventory_mcp.database.connection import get_connection
-from inventory_mcp.server.services import product_service, stock_service
-from mcp_client import MCPClient
+from inventory_mcp.server.services import stock_service
+from mcp_client import MCPClient, ServerConnectionError
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKES = Path(__file__).parent / "fake_servers"
@@ -218,7 +218,7 @@ async def test_server_crash_mid_question_raises_instead_of_fabricating_an_answer
 
 async def test_unreachable_server_means_the_llm_is_never_called():
     async with MCPClient(args=[str(FAKES / "echo_server.py")]) as mcp:
-        with pytest.raises(Exception):
+        with pytest.raises(ServerConnectionError):
             await mcp.call_tool("die")
         mcp.args = ["/no/such/server.py"]
         fake = FakeGemini(reply(text("I'll guess: 17 laptops.")))

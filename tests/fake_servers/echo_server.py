@@ -23,6 +23,12 @@ def shout(text: str) -> str:
 
 
 @mcp.tool()
+def env_keys() -> list[str]:
+    """Names of environment variables in this server process that look like secrets."""
+    return sorted(k for k in os.environ if any(w in k.upper() for w in ("KEY", "SECRET", "TOKEN", "PASSWORD")))
+
+
+@mcp.tool()
 def die() -> str:
     """Kill the server process abruptly (used to test connection loss)."""
     os._exit(3)

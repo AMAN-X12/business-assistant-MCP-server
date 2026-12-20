@@ -24,13 +24,13 @@ INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
 EXPECTED_TOOLS = {"search_products", "get_product_details", "check_stock", "get_low_stock_products", "get_sales_summary"}
 
 
-def run_server(db_path, *requests, timeout=30):
+def run_server(db_path, *requests, timeout=30, extra_env=None):
     """Start mcp_server.py and talk raw JSON-RPC to it the way a real client does.
 
     Sends the handshake plus `requests`, WAITS until every request has been answered, then closes stdin
     (= the client disconnecting). Returns (exit code, stdout lines, stderr text).
     """
-    env = {"PATH": "/usr/bin:/bin", "DB_PATH": str(db_path), **coverage_env()}
+    env = {"PATH": "/usr/bin:/bin", "DB_PATH": str(db_path), "LOG_LEVEL": "WARNING", **coverage_env(), **(extra_env or {})}
     proc = subprocess.Popen([sys.executable, "mcp_server.py"], cwd=ROOT, env=env, text=True,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     watchdog = threading.Timer(timeout, proc.kill)      # a hung server must fail the test, not freeze it
@@ -50,7 +50,7 @@ def run_server(db_path, *requests, timeout=30):
 
         proc.stdin.close()                               # client disconnects
         exit_code = proc.wait(timeout=timeout)
-        lines += [l.strip() for l in proc.stdout.read().splitlines() if l.strip()]
+        lines += [line.strip() for line in proc.stdout.read().splitlines() if line.strip()]
         return exit_code, lines, proc.stderr.read()
     finally:
         watchdog.cancel()
@@ -123,6 +123,21 @@ def test_server_starts_without_a_database_and_reports_it_helpfully(tmp_path):
     assert "Database file not found" in stderr and "seed_db.py" in stderr          # operator gets the hint
     assert "Traceback" not in stderr and code == 0
     assert not missing.exists()                                                    # a read-only server never creates it
+
+
+@pytest.mark.parametrize("level", ["verbose", "LOUD", "", "42", " info ", "debug"])
+def test_server_starts_whatever_log_level_is_configured(db_path, level):
+    """A typo in LOG_LEVEL (in .env or the shell) must never stop the server from starting."""
+    code, lines, stderr = run_server(db_path, tool_call(2, "check_stock", {"product_id": 7}), extra_env={"LOG_LEVEL": level})
+    replies = by_id(lines)
+    assert replies[1]["result"]["serverInfo"]["name"] == "inventory-assistant"
+    assert replies[2]["result"]["isError"] is False and code == 0
+    assert "Traceback" not in stderr
+
+
+def test_invalid_log_level_is_reported_on_stderr(db_path):
+    _, _, stderr = run_server(db_path, extra_env={"LOG_LEVEL": "verbose"})
+    assert "Ignoring invalid LOG_LEVEL 'VERBOSE'" in stderr
 
 
 # ---------- in-process checks of the registered server object ----------

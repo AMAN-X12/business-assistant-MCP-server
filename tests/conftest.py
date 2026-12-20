@@ -1,6 +1,9 @@
 """Shared fixtures and safety nets for the whole test suite.
 
 SAFETY GUARANTEES (all automatic, nothing to remember in individual tests):
+  0. The developer's own settings cannot change test results: a real GEMINI_API_KEY (needed for the assistant)
+     is removed from the environment, so no test can ever reach the real Gemini API or use up quota, and
+     LOG_LEVEL is pinned. (.env files are read when the project modules are imported, so this runs afterwards.)
   1. DB_PATH is pointed at a throw-away database for the whole run.
   2. Any MCPClient that starts the inventory server without an explicit DB_PATH is given that
      throw-away database, so no test can reach data/inventory.db by accident.
@@ -21,7 +24,8 @@ from mcp_client import MCPClient
 PRODUCTION_DB = get_db_path()   # resolved BEFORE the isolation below changes DB_PATH
 
 INTEGRATION_FILES = {"test_mcp_tools.py", "test_mcp_client.py", "test_agent.py",
-                     "test_server_startup.py", "test_agent_gemini_integration.py"}
+                     "test_server_startup.py", "test_agent_gemini_integration.py",
+                     "test_scripts.py", "test_security.py"}
 
 
 def coverage_env() -> dict[str, str]:
@@ -43,25 +47,31 @@ def _protect_production_data(tmp_path_factory):
     safe_db = tmp_path_factory.mktemp("isolated") / "default_test.db"
     initialize_database(safe_db)
 
-    previous = os.environ.get("DB_PATH")
-    os.environ["DB_PATH"] = str(safe_db)
+    managed = {"DB_PATH": str(safe_db), "LOG_LEVEL": "WARNING"}
+    removed = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL", "GEMINI_TEMPERATURE")
+    saved = {name: os.environ.get(name) for name in (*managed, *removed)}
+    os.environ.update(managed)
+    for name in removed:
+        os.environ.pop(name, None)
 
     patcher = pytest.MonkeyPatch()
     original_init = MCPClient.__init__
 
     def init_with_safe_db(self, command=None, args=None, env=None, *rest, **kwargs):
         if args is None:  # default target = the inventory server
-            env = {"DB_PATH": str(safe_db), **(env or {})}  # an explicit DB_PATH from the test still wins
+            # LOG_LEVEL is pinned too: the server process reads the developer's .env itself.
+            env = {"DB_PATH": str(safe_db), "LOG_LEVEL": "WARNING", **(env or {})}  # explicit values from a test win
         env = {**coverage_env(), **(env or {})}
         original_init(self, command, args, env, *rest, **kwargs)
 
     patcher.setattr(MCPClient, "__init__", init_with_safe_db)
     yield safe_db
     patcher.undo()
-    if previous is None:
-        os.environ.pop("DB_PATH", None)
-    else:
-        os.environ["DB_PATH"] = previous
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
 
     assert _sha256(PRODUCTION_DB) == before, f"TESTS MODIFIED THE PRODUCTION DATABASE ({PRODUCTION_DB})"
 

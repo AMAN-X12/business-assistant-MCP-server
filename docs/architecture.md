@@ -136,13 +136,15 @@ Leaving `async with MCPClient()` closes the session and the stdio pipes, and the
 
 | Tool | Parameters (type, constraints) | Result model |
 |---|---|---|
-| `search_products` | `query: str` (1–100), `category: str \| None` (≤ 100), `limit: int` (1–50, default 10) | `SearchProductsResult` → `products: list[ProductSummary]` |
+| `search_products` | `query: str` (1–100), `category: str \| None` (≤ 100), `limit: int` (1–50, default 10) | `SearchProductsResult` (`count`, `total_matches`, `truncated`) → `products: list[ProductSummary]` |
 | `get_product_details` | `product_id: int` (≥ 1) | `ProductDetails` (incl. `stock_status`, all-time units/revenue, `last_sale_date`) |
 | `check_stock` | `product_id: int \| None` (≥ 1), `product_name: str \| None` (1–100); exactly one | `StockCheckResult` |
-| `get_low_stock_products` | none | `LowStockResult` → `products: list[LowStockProduct]` |
+| `get_low_stock_products` | none | `LowStockResult` (`count`, `total_low_stock`, `truncated`) → `products: list[LowStockProduct]` |
 | `get_sales_summary` | `start_date`, `end_date`: `str \| None`, pattern `YYYY-MM-DD`, inclusive | `SalesSummary` → `sales_by_product: list[ProductSales]` |
 
 All tools carry `readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False`.
+
+**Partial results are explicit.** A list tool that can return fewer rows than exist also reports the true total and a `truncated` flag, and the system prompt forbids totalling or ranking from a partial list. (Without this, a model summing 10 of 28 matches would give a confident, wrong total.)
 
 `stock_status` is computed in one place (`stock_service.stock_status`): `out_of_stock` if quantity ≤ 0, `low_stock` if quantity ≤ threshold, else `in_stock`.
 
@@ -184,13 +186,13 @@ All configuration is by environment variable (optionally loaded from `.env`); no
 | `GEMINI_MODEL` | `agent.py` | Model id; default alias `gemini-flash-latest` (unverified against the live API). |
 | `GEMINI_TEMPERATURE` | `agent.py` | Optional float. |
 
-The MCP SDK starts servers with a trimmed environment, so `agent.py` and `mcp_client.py` forward `DB_PATH` explicitly when it is set.
+The MCP SDK starts servers with a trimmed environment, so `agent.py` and `mcp_client.py` forward only `DB_PATH` and `LOG_LEVEL` (`forward_env`). The server's own `.env` loader (`inventory_mcp/config.py`) reads only those two keys, so `GEMINI_API_KEY` never enters the server process. An invalid `LOG_LEVEL` is ignored with a warning.
 
 ## 9. Test architecture
 
 - **Layers tested separately:** database (`test_database.py`), services against hand-calculated data (`test_known_data.py`, `test_services.py`), the live MCP server over raw JSON-RPC (`test_server_startup.py`) and through a client session (`test_mcp_tools.py`), the client (`test_mcp_client.py`), validation matrix (`test_input_validation.py`), the Gemini adapter (`test_gemini_backend.py`), the agent with scripted LLMs (`test_agent.py`, `test_agent_cli.py`) and with a mocked Gemini SDK client end to end (`test_agent_gemini_integration.py`).
 - **Real vs mocked:** the MCP server, client, database and agent loop are real in the integration tests; only the Gemini HTTP API is replaced. `tests/fake_servers/` holds tiny stand-in MCP servers (echo, crash on call, exit immediately, hang) for failure tests.
-- **Isolation:** `tests/conftest.py` points `DB_PATH` at a throw-away database, forces any default `MCPClient` to use it, and fails the session if `data/inventory.db` changes.
+- **Isolation:** `tests/conftest.py` points `DB_PATH` at a throw-away database, forces any default `MCPClient` to use it (with `LOG_LEVEL` pinned), removes real Gemini keys from the environment, and fails the session if `data/inventory.db` changes. The suite therefore gives the same result whatever the developer's own `.env` contains.
 - **Markers:** tests that start a server subprocess are marked `integration` (`-m "not integration"` skips them).
 - **Timeouts:** `pytest-timeout` (90 s per test) stops a hung subprocess from freezing the run.
 - **Coverage** includes the server subprocess by forwarding coverage's environment variables to it.
@@ -207,7 +209,7 @@ The MCP SDK starts servers with a trimmed environment, so `agent.py` and `mcp_cl
 | Gemini HTTP timeout | 60 s | `GeminiBackend` |
 | MCP connect timeout / call timeout | 15 s / 30 s | `MCPClient` |
 | Search limit | 1–50 results | `mcp_server.py` |
-| Low-stock list cap | 100 products | `stock_service` |
+| Low-stock list cap | 100 products (`truncated` flags more) | `stock_service` (`LOW_STOCK_LIST_CAP`) |
 
 ## 11. How to add a new tool
 

@@ -12,6 +12,7 @@ import pytest
 from mcp_client import (
     InvalidToolArgumentsError,
     MCPClient,
+    MCPClientError,
     NotConnectedError,
     ServerConnectionError,
     UnknownToolError,
@@ -47,7 +48,7 @@ async def test_tools_are_discovered_not_hardcoded():
     """Same client class, completely different server -> completely different tools."""
     async with fake_client("echo_server.py") as client:
         names = {t.name for t in client.tools}
-        assert names == {"echo", "shout", "die"}
+        assert names == {"echo", "shout", "env_keys", "die"}
         assert "search_products" not in names
         result = await client.call_tool("echo", {"text": "hi", "times": 3})
         assert result.data == {"echoed": "hi hi hi"}
@@ -168,7 +169,7 @@ async def test_call_before_connect_and_after_close(db_path):
 
 async def test_cannot_connect_twice(db_path):
     async with inventory_client(db_path) as client:
-        with pytest.raises(Exception, match="Already connected"):
+        with pytest.raises(MCPClientError, match="Already connected"):
             await client.connect()
 
 
@@ -208,6 +209,15 @@ async def test_connection_lost_during_call_is_reported_and_cleanup_is_safe():
         with pytest.raises(NotConnectedError):
             await client.call_tool("echo", {"text": "x"})
     assert time.monotonic() - started < 15  # leaving the block did not raise or hang
+
+
+async def test_tool_call_that_takes_too_long_raises_a_clear_timeout():
+    started = time.monotonic()
+    async with fake_client("slow_server.py", call_timeout=1) as client:
+        with pytest.raises(ServerConnectionError, match=r"'slow' did not answer within 1s"):
+            await client.call_tool("slow", {"seconds": 4})
+        assert time.monotonic() - started < 6      # the caller was released at the timeout, not after the 4 s sleep
+    assert time.monotonic() - started < 25         # and closing still stops the busy server
 
 
 # ---------- cleanup ----------

@@ -1,12 +1,16 @@
 """Phase 2 tests: schema, seeding, validation, queries and error handling."""
 
-import sqlite3
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
 from inventory_mcp.database import queries
 from inventory_mcp.database.connection import execute, fetch_all, fetch_one, get_connection
 from inventory_mcp.database.seed import SAMPLE_PRODUCTS, SAMPLE_SALES_COUNT, initialize_database
+from inventory_mcp.database.seed import main as seed_main
 from inventory_mcp.errors import DatabaseError, InvalidInputError, ProductNotFoundError
 
 
@@ -158,13 +162,8 @@ def test_low_stock_with_custom_threshold(db_path):
     assert {p["product_id"] for p in out_of_stock} == {7, 17}
 
 
-def test_sales_for_product_and_totals(db_path):
+def test_sales_totals_respect_the_period(db_path):
     with get_connection(db_path, read_only=True) as conn:
-        sales = queries.get_sales_for_product(conn, 14)
-        assert sales and all(s["product_id"] == 14 for s in sales)
-        assert sales == sorted(sales, key=lambda s: s["sale_date"], reverse=True)
-        with pytest.raises(ProductNotFoundError):
-            queries.get_sales_for_product(conn, 9999)
         totals = queries.get_sales_totals(conn, days=365)
         assert totals["total_sales"] == SAMPLE_SALES_COUNT and totals["total_revenue"] > 0
         assert queries.get_sales_totals(conn, days=7)["total_sales"] < totals["total_sales"]
@@ -212,13 +211,6 @@ def test_sql_injection_attempt_is_harmless(db_path):
 
 
 # ---------- command-line entry points (seed_db.py / inspect_db.py) ----------
-import os
-import subprocess
-import sys
-from pathlib import Path
-
-from inventory_mcp.database.seed import main as seed_main
-
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -271,3 +263,62 @@ def test_scripts_work_end_to_end_on_a_temporary_database(tmp_path):
 def test_inspect_script_reports_missing_database_cleanly(tmp_path):
     result = run_script("inspect_db.py", tmp_path / "missing.db")
     assert result.returncode == 1 and "Database file not found" in result.stderr and "Traceback" not in result.stderr
+
+
+# ---------- the database itself rejects impossible dates ----------
+@pytest.mark.parametrize("bad_date", ["2026-13-45", "2026-02-30", "2026-1-5", "20261201", "2026-12-01 10:00", "yesterday", ""])
+def test_database_rejects_impossible_or_malformed_dates(db_path, bad_date):
+    with pytest.raises(DatabaseError):
+        with get_connection(db_path) as conn:
+            execute(conn, "INSERT INTO sales (product_id, quantity_sold, unit_price, total_amount, sale_date) "
+                          "VALUES (1, 1, 10, 10, ?)", (bad_date,))
+
+
+@pytest.mark.parametrize("good_date", ["2026-12-01", "2028-02-29", "1999-01-31"])
+def test_database_accepts_real_dates(db_path, good_date):
+    with get_connection(db_path) as conn:
+        execute(conn, "INSERT INTO sales (product_id, quantity_sold, unit_price, total_amount, sale_date) "
+                      "VALUES (1, 1, 10, 10, ?)", (good_date,))
+
+
+# ---------- paths and broken databases ----------
+@pytest.mark.parametrize("folder, name", [("my data", "inventory #1 ?x%20.db"), ("ünï code", "db.db")])
+def test_read_only_open_works_for_paths_with_spaces_and_special_characters(tmp_path, folder, name):
+    path = tmp_path / folder / name
+    initialize_database(path)
+    with get_connection(path, read_only=True) as conn:
+        assert fetch_one(conn, "SELECT COUNT(*) AS n FROM products")["n"] == len(SAMPLE_PRODUCTS)
+
+
+@pytest.mark.parametrize("content", [b"", b"this is definitely not a sqlite file" * 40])
+def test_corrupt_or_empty_database_files_give_database_error(tmp_path, content):
+    path = tmp_path / "broken.db"
+    path.write_bytes(content)
+    with pytest.raises(DatabaseError):
+        with get_connection(path, read_only=True) as conn:
+            queries.search_products(conn, "mouse")
+
+
+def test_database_without_tables_gives_database_error(tmp_path):
+    import sqlite3
+    path = tmp_path / "empty-schema.db"
+    sqlite3.connect(path).close()
+    with pytest.raises(DatabaseError, match="no such table"):
+        with get_connection(path, read_only=True) as conn:
+            queries.search_products(conn, "mouse")
+
+
+# ---------- result completeness: callers must be able to tell a list is partial ----------
+def test_search_count_matches_ignore_the_limit(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        assert len(queries.search_products(conn, "a", limit=3)) == 3
+        assert queries.count_search_matches(conn, "a") == 28          # every product whose name/category contains "a"
+        assert queries.count_search_matches(conn, "a", category="audio") == 4
+        assert queries.count_search_matches(conn, "zzz") == 0
+
+
+def test_low_stock_count_ignores_the_limit(db_path):
+    with get_connection(db_path, read_only=True) as conn:
+        assert len(queries.get_low_stock_products(conn, limit=2)) == 2
+        assert queries.count_low_stock_products(conn) == 9
+        assert queries.count_low_stock_products(conn, threshold=0) == 2

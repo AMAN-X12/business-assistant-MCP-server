@@ -18,7 +18,7 @@ from agent import (
     MAX_CALLS_PER_ROUND, AgentConnectionError, AgentError, InventoryAgent, LLMError, Message, ToolCall,
     build_system_prompt, normalize_arguments,
 )
-from mcp_client import MCPClient
+from mcp_client import MCPClient, ServerConnectionError
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKES = Path(__file__).parent / "fake_servers"
@@ -155,7 +155,7 @@ async def test_float_ids_and_nulls_from_the_model_are_normalized(mcp):
     assert json.loads(result.text) == ["Lenovo ThinkPad E14", 2]
 
 
-def test_normalize_arguments_unit(mcp_tools=None):
+def test_normalize_arguments_unit():
     from mcp.types import Tool
     tool = Tool(name="t", inputSchema={"type": "object", "properties": {
         "a": {"type": "integer"}, "b": {"anyOf": [{"type": "integer"}, {"type": "null"}]}, "c": {"type": "number"}}})
@@ -167,7 +167,7 @@ def test_normalize_arguments_unit(mcp_tools=None):
 async def test_too_many_calls_in_one_round_are_answered_not_dropped(mcp):
     n = MAX_CALLS_PER_ROUND + 2
     llm = ScriptedLLM(call(*[("check_stock", {"product_id": 1})] * n), lambda m: Message(role="model", text="done"))
-    result = await InventoryAgent(mcp, llm).ask("x")
+    await InventoryAgent(mcp, llm).ask("x")
     outcomes = llm.requests[1]["messages"][-1].outcomes
     assert len(outcomes) == n                                  # every call got a response
     assert [o.is_error for o in outcomes] == [False] * MAX_CALLS_PER_ROUND + [True] * 2
@@ -222,7 +222,8 @@ async def test_llm_failure_propagates_and_is_not_remembered(mcp):
 def test_system_prompt_forbids_fabrication_and_contains_todays_date():
     prompt = build_system_prompt(date(2026, 12, 19))
     assert "2026-12-19" in prompt and "Saturday" in prompt
-    for phrase in ("Never state or estimate", "call the appropriate tool", "say so plainly", "not available"):
+    for phrase in ("Never state or estimate", "call the appropriate tool", "say so plainly", "not available",
+                   "`truncated` is true, the list is only partial"):
         assert phrase in prompt
 
 
@@ -243,7 +244,7 @@ def echo_client():
 
 async def test_agent_reconnects_after_the_connection_dropped():
     async with echo_client() as mcp:
-        with pytest.raises(Exception):
+        with pytest.raises(ServerConnectionError):
             await mcp.call_tool("die")                      # kill the server under the agent's feet
         assert not mcp.is_connected
         llm = ScriptedLLM(call(("echo", {"text": "hi"})), lambda m: Message(role="model", text=last_tool_results(m)[0]["result"]["echoed"]))
@@ -260,7 +261,7 @@ async def test_connection_lost_during_a_tool_call_is_retried_once_then_reported(
 
 async def test_llm_is_never_called_without_tools():
     async with echo_client() as mcp:
-        with pytest.raises(Exception):
+        with pytest.raises(ServerConnectionError):
             await mcp.call_tool("die")
         mcp.args = ["/no/such/server.py"]                   # reconnecting is impossible now
         llm = ScriptedLLM(say("I will just guess!"))

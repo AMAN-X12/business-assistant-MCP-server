@@ -50,6 +50,7 @@ from mcp_client import (
     NotConnectedError,
     ServerConnectionError,
     UnknownToolError,
+    forward_env,
     schema_types,
 )
 
@@ -329,6 +330,8 @@ STRICT RULES
    You may call several tools, one after another, when one question needs it.
 3. Quote numbers exactly as the tools return them. Prices and revenue are in dollars. If you add numbers
    together (for example total units), add only values that the tools returned and show what you added.
+   If a result says `truncated` is true, the list is only partial: never total, rank or compare using it.
+   Call the tool again with a larger limit (or a narrower query), or tell the user the list is partial.
 4. If a tool returns no data, an empty list or an error, say so plainly. Never fill the gap with invented data.
    If an error message explains how to fix the call (for example "use a product_id"), correct it and retry.
 5. If the available tools cannot answer the question (for example profit, customers, supplier data, or
@@ -430,7 +433,8 @@ class InventoryAgent:
                 if attempt == 2:
                     raise AgentConnectionError(f"Lost connection to the inventory server while running {call.name}: {exc}") from exc
                 await self._reconnect()
-        assert outcome is not None
+        if outcome is None:  # defensive: the loop above always sets it or raises
+            raise AgentConnectionError(f"Could not run {call.name}.")
         outcome.duration_ms = int((time.monotonic() - started) * 1000)
         status = "ERROR" if outcome.is_error else "ok"
         detail = outcome.content.get("error") or _summarize(outcome.content.get("result"))
@@ -566,6 +570,10 @@ async def answer_once(agent: InventoryAgent, question: str) -> bool:
     except AgentError as exc:
         print(f"Assistant> Sorry - {exc}\n")
         return False
+    except Exception as exc:  # noqa: BLE001 - one unexpected error must not end the whole chat session
+        print(f"Assistant> Sorry - an unexpected error occurred ({type(exc).__name__}: {exc}). "
+              "Run with -v for details; the conversation is still open.\n")
+        return False
     print(f"\nAssistant> {answer.text}\n{format_trace(answer.tool_traces)}\n")
     return answer.complete
 
@@ -574,7 +582,7 @@ async def run(args: argparse.Namespace) -> int:
     api_key = get_api_key()
     model = args.model or get_model()
     verbose_state = {"on": args.verbose}
-    env = {"DB_PATH": os.environ["DB_PATH"]} if "DB_PATH" in os.environ else None
+    env = forward_env("DB_PATH", "LOG_LEVEL")
     log = lambda line: print(line, file=sys.stderr) if verbose_state["on"] else None  # noqa: E731
 
     async with MCPClient(env=env) as mcp:

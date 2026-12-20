@@ -1,9 +1,10 @@
-# Official MCP Python SDK (includes FastMCP at mcp.server.fastmcp and the client classes)
-mcp>=1.10,<2
-# Google Gen AI SDK (Gemini API). Model name and API key come from .env, never from code.
-google-genai>=1.0
+# Lower bounds are the versions this project was actually tested with (see README, "Technology stack").
+# Official MCP Python SDK (FastMCP server + client classes). Kept below v2 until v2 is tested.
+mcp>=1.30,<2
+# Google Gen AI SDK (Gemini API)
+google-genai>=3.12,<4
 # Load .env files
-python-dotenv>=1.0
+python-dotenv>=1.2
 # Imported directly by mcp_client.py / agent.py (also installed as dependencies of the packages above)
 anyio>=4.0
 httpx>=0.27

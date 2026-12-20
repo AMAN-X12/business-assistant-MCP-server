@@ -39,13 +39,17 @@ from inventory_mcp.server.schemas import (
 )
 from inventory_mcp.server.services import product_service, report_service, stock_service
 
-LOG_LEVEL = os.getenv("LOG_LEVEL", "WARNING").upper()  # set LOG_LEVEL=INFO in .env to see request logs
+VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+_requested_level = os.getenv("LOG_LEVEL", "WARNING").strip().upper()
+LOG_LEVEL = _requested_level if _requested_level in VALID_LOG_LEVELS else "WARNING"  # set LOG_LEVEL=INFO to see requests
 logging.basicConfig(level=LOG_LEVEL, stream=sys.stderr, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("inventory_mcp.server")
+if _requested_level != LOG_LEVEL:  # a typo in .env must not stop the server from starting
+    logger.warning("Ignoring invalid LOG_LEVEL %r (use one of %s); using WARNING.", _requested_level, ", ".join(VALID_LOG_LEVELS))
 
 mcp = FastMCP(
     "inventory-assistant",
-    log_level=LOG_LEVEL if LOG_LEVEL in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL") else "WARNING",
+    log_level=LOG_LEVEL,
     instructions=(
         "Read-only tools for a small electronics business: search products, view product details, "
         "check stock, list low-stock products and summarize sales. Use search_products first when "
@@ -100,6 +104,8 @@ def search_products(
 
     Returns matching products with id, name, category, price and stock quantity.
     An empty list (count 0) means nothing matched; it is not an error.
+    IMPORTANT: if `truncated` is true the list is partial (total_matches is the real number of matches);
+    do not total or compare using a partial list - call again with a larger limit or a narrower query.
     """
     return _run(product_service.search_products, query=query, category=category, limit=limit)
 
@@ -136,7 +142,8 @@ def get_low_stock_products() -> LowStockResult:
     """List every product whose stock is at or below its own low-stock threshold.
 
     Returns name, available stock and threshold for each, most urgent (lowest stock) first.
-    Products with 0 units have stock_status 'out_of_stock'.
+    Products with 0 units have stock_status 'out_of_stock'. If `truncated` is true the list is partial
+    (total_low_stock is the real number).
     """
     return _run(stock_service.get_low_stock_products)
 

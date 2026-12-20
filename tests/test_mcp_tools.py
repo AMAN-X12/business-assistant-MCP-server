@@ -40,13 +40,16 @@ async def test_input_schemas_describe_parameters(db_path):
     assert search["properties"]["limit"]["minimum"] == 1 and search["properties"]["limit"]["maximum"] == 50
     assert all("description" in spec for spec in search["properties"].values())
     assert tools["get_product_details"].inputSchema["required"] == ["product_id"]
+    # results tell the model when a list is partial
+    assert {"total_matches", "truncated"} <= set(tools["search_products"].outputSchema["properties"])
+    assert {"total_low_stock", "truncated"} <= set(tools["get_low_stock_products"].outputSchema["properties"])
+    assert "truncated" in tools["search_products"].description and "partial" in tools["search_products"].description
     assert tools["get_low_stock_products"].inputSchema["properties"] == {}
 
 
-async def test_server_info(db_path):
-    async with session_for(db_path) as session:
-        pass  # initialize() already succeeded inside open_session
-    assert True
+async def test_server_identifies_itself_after_the_handshake(db_path):
+    async with MCPClient(env={"DB_PATH": str(db_path)}) as client:
+        assert (client.server_name, client.is_connected) == ("inventory-assistant", True)
 
 
 # ---------- successful calls ----------

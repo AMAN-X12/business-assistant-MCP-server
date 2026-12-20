@@ -49,6 +49,15 @@ def test_search_returns_correct_fields(known_db):
     assert (mouse.product_id, mouse.category, mouse.price, mouse.stock_quantity) == (3, "Accessories", 20.0, 6)
 
 
+def test_search_reports_when_the_list_is_partial(known_db):
+    partial = product_service.search_products("a", limit=2, db_path=known_db)
+    assert (partial.count, partial.total_matches, partial.truncated) == (2, 6, True)       # 6 products, 2 shown
+    complete = product_service.search_products("a", limit=6, db_path=known_db)
+    assert (complete.count, complete.total_matches, complete.truncated) == (6, 6, False)
+    nothing = product_service.search_products("zzz", db_path=known_db)
+    assert (nothing.count, nothing.total_matches, nothing.truncated) == (0, 0, False)
+
+
 @pytest.mark.parametrize("text", ["zzz", "%", "_", "alpha%laptop", "'; DROP TABLE products; --"])
 def test_search_without_matches_returns_empty_list_not_error(known_db, text):
     result = product_service.search_products(text, db_path=known_db)
@@ -160,11 +169,20 @@ def test_raising_a_threshold_adds_the_product_and_lowering_stock_removes_it(know
     assert ids == {3, 4, 5, 6}
 
 
+def test_low_stock_reports_when_the_list_is_partial(known_db, monkeypatch):
+    full = stock_service.get_low_stock_products(db_path=known_db)
+    assert (full.count, full.total_low_stock, full.truncated) == (4, 4, False)
+    monkeypatch.setattr(stock_service, "LOW_STOCK_LIST_CAP", 3)
+    partial = stock_service.get_low_stock_products(db_path=known_db)
+    assert (partial.count, partial.total_low_stock, partial.truncated) == (3, 4, True)
+    assert [p.product_id for p in partial.products] == [4, 5, 6]          # the most urgent three are kept
+
+
 def test_no_low_stock_gives_empty_result(known_db):
     with get_connection(known_db) as conn:
         execute(conn, "UPDATE products SET stock_quantity = 1000")
     r = stock_service.get_low_stock_products(db_path=known_db)
-    assert r.count == 0 and r.products == []
+    assert (r.count, r.total_low_stock, r.truncated, r.products) == (0, 0, False, [])
 
 
 # =======================================================================================
@@ -240,11 +258,13 @@ async def test_end_to_end_numbers_through_the_mcp_server(known_db):
         low = (await client.call_tool("get_low_stock_products")).data
         stock = (await client.call_tool("check_stock", {"product_name": "beta phone"})).data
         found = (await client.call_tool("search_products", {"query": "alpha"})).data
+        partial = (await client.call_tool("search_products", {"query": "a", "limit": 2})).data
         missing = await client.call_tool("get_product_details", {"product_id": 999})
         ambiguous = await client.call_tool("check_stock", {"product_name": "alpha"})
     assert revenue["total_revenue"] == pytest.approx(1160.00) and revenue["total_units_sold"] == 9
     assert [p["product_id"] for p in low["products"]] == [4, 5, 6, 2]
     assert (stock["stock_quantity"], stock["stock_status"], stock["in_stock"]) == (5, "low_stock", True)
     assert [p["product_name"] for p in found["products"]] == ["Alpha Laptop", "Alpha Laptop Pro"]
+    assert (partial["count"], partial["total_matches"], partial["truncated"]) == (2, 6, True)   # the model is told it is partial
     assert missing.is_error and "No product found with product_id 999" in missing.error_message
     assert ambiguous.is_error and "product_id 6" in ambiguous.error_message

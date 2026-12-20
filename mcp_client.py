@@ -59,6 +59,16 @@ CODE_CONNECTION_CLOSED = -32000
 CODE_REQUEST_TIMEOUT = 408
 
 
+def forward_env(*names: str) -> dict[str, str] | None:
+    """Pick the named variables from this process's environment, to pass on to the server.
+
+    The MCP SDK starts servers with a trimmed environment (no secrets, no custom settings), so
+    anything the server needs, such as DB_PATH, must be forwarded explicitly - and nothing else.
+    """
+    found = {name: os.environ[name] for name in names if name in os.environ}
+    return found or None
+
+
 # --------------------------------------------------------------------------------------
 # Errors
 # --------------------------------------------------------------------------------------
@@ -314,8 +324,9 @@ class MCPClient:
         except BaseException as exc:  # noqa: BLE001 - includes ExceptionGroup from the SDK
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            level = logging.DEBUG if self._broken else logging.WARNING
-            logger.log(level, "Problem while closing the MCP connection: %s", describe_exception(exc))
+            reason = describe_exception(exc)
+            expected = self._broken or isinstance(exc, asyncio.CancelledError) or reason.startswith("Cancelled via cancel scope")
+            logger.log(logging.DEBUG if expected else logging.WARNING, "Problem while closing the MCP connection: %s", reason)
 
     # ---- discovery ----
     async def refresh_tools(self) -> list[Tool]:
@@ -518,9 +529,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 async def run_cli(args: argparse.Namespace) -> int:
-    # Forward DB_PATH (if set) so `DB_PATH=other.db python mcp_client.py ...` reaches the server.
-    env = {"DB_PATH": os.environ["DB_PATH"]} if "DB_PATH" in os.environ else None
-    async with MCPClient(args=[args.server], env=env, connect_timeout=args.timeout) as client:
+    # DB_PATH / LOG_LEVEL given on the command line or in the shell must reach the server process.
+    async with MCPClient(args=[args.server], env=forward_env("DB_PATH", "LOG_LEVEL"), connect_timeout=args.timeout) as client:
         print(f"Connected to '{client.server_name}' v{client.server_version}\n", file=sys.stderr)
         if args.command == "list":
             print(format_tools(client.tools, show_schema=args.schema))

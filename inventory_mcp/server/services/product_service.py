@@ -16,9 +16,10 @@ def search_products(query: str, category: str | None = None, limit: int = 10,
     limit = require_in_range(limit, "limit", 1, 50)
     with get_connection(db_path, read_only=True) as conn:
         rows = queries.search_products(conn, query, category, limit)
+        total = queries.count_search_matches(conn, query, category)
     products = [ProductSummary.model_validate(r) for r in rows]
-    return SearchProductsResult(query=query, category_filter=category, limit=limit,
-                                count=len(products), products=products)
+    return SearchProductsResult(query=query, category_filter=category, limit=limit, count=len(products),
+                                total_matches=total, truncated=total > len(products), products=products)
 
 
 def get_product_details(product_id: int, db_path: str | Path | None = None) -> ProductDetails:

@@ -24,7 +24,9 @@ class SearchProductsResult(BaseModel):
     query: str
     category_filter: str | None
     limit: int
-    count: int = Field(description="Number of products returned (0 means no match)")
+    count: int = Field(description="Number of products returned in this result (0 means no match)")
+    total_matches: int = Field(description="Number of products that match in the whole catalog, ignoring the limit")
+    truncated: bool = Field(description="True when total_matches is larger than count: the list is PARTIAL")
     products: list[ProductSummary]
 
 
@@ -61,7 +63,9 @@ class LowStockProduct(BaseModel):
 
 
 class LowStockResult(BaseModel):
-    count: int
+    count: int = Field(description="Number of products returned in this result")
+    total_low_stock: int = Field(description="Number of low-stock products in the whole catalog")
+    truncated: bool = Field(description="True when total_low_stock is larger than count: the list is PARTIAL")
     products: list[LowStockProduct] = Field(description="Most urgent first (lowest stock)")
 
 

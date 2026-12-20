@@ -199,6 +199,14 @@ Measures in place:
 | Coverage includes the server subprocess | Coverage initially under-reported the server (58 %) because the SDK strips the environment variables coverage needs; they are now forwarded in test setup only. |
 | Two-table schema (was categories/products/sales/sale_items) | Simplified to match the assessment's specified tables. |
 | Anthropic → Gemini as LLM provider | Repository owner's available API key. |
+| Lists report `total_*` and `truncated` | Review found `search_products` returned 10 of 28 matches with nothing to say more existed, so a model could total a partial list and state it confidently. |
+| Server `.env` loader reads only `DB_PATH`/`LOG_LEVEL` | Review found the server process loaded `GEMINI_API_KEY` from `.env` although it never needs it (least privilege). |
+| Invalid `LOG_LEVEL` falls back to WARNING | Review found a typo crashed the server at start-up with a traceback. |
+| Chat loop survives unexpected exceptions | Review found one programming error ended the whole interactive session. |
+| `sale_date` constraint checks for real dates (`IS NOT NULL` is essential) | Review found `2026-13-45` was accepted; the first idea, `date(x) = x`, would still have passed because a CHECK that evaluates to NULL passes. |
+| Dead query function `get_sales_for_product` removed | Used only by its own tests. |
+| Dependency lower bounds raised to the tested versions; Python 3.11+ required | Review found the "3.10+" claim was wrong (`google-genai` needs 3.11+) and the old lower bounds had never been tested. |
+| Test suite made hermetic (ignores the developer's `.env`) | Running the suite from a copy with a messy `.env` made tests fail or behave differently; a real key in `.env` could also have let a test reach the real API. |
 
 ## 16. Known trade-offs
 
@@ -207,5 +215,6 @@ Measures in place:
 - **Sample dates are relative to the seeding day**, so date-dependent questions ("today", "last 7 days") give different results on different days. All-time figures are stable.
 - **Single-user, local, stdio only;** no authentication; read-only.
 - **Short, in-memory conversation history** (last 6 questions, lost on exit); earlier answers can be stale if data changes, so the prompt asks the model to re-query when needed.
-- **Linux and Python 3.12.3 only** were used for testing.
+- **Linux only** was used for testing (Python 3.11, 3.12, 3.13). Python 3.10 is not supported because `google-genai` requires 3.11+.
+- **Synchronous tools** block the single-threaded server during a slow query (a call that exceeds the client's timeout is reported, but the next call waits too). Making the tools `async` with a worker thread would fix it; it was judged unnecessary for a local single-client tool.
 - **Arithmetic by the model** (for example summing stock across models) is not computed by a tool; a `total_stock` field or tool would remove this risk and is a sensible next step.

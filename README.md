@@ -4,7 +4,7 @@ A natural-language assistant for a small electronics business. You ask questions
 
 Built with Python, the official **MCP Python SDK** (FastMCP server + stdio client), **SQLite**, the **Google Gen AI SDK** (Gemini) and **pytest**.
 
-> **Verification status, in short.** The MCP server, MCP client, database layer and agent loop are covered by 341 automated tests (all passing). The Gemini API itself was **never called live** during development (no API key was available to the development environment): every LLM interaction in the tests uses a mock. See [Verification status](#verification-status) before relying on any claim about real Gemini behavior.
+> **Verification status, in short.** The MCP server, MCP client, database layer and agent loop are covered by 383 automated tests (all passing). The Gemini API itself was **never called live** during development (no API key was available to the development environment): every LLM interaction in the tests uses a mock. See [Verification status](#verification-status) before relying on any claim about real Gemini behavior.
 
 ## Contents
 
@@ -42,7 +42,8 @@ Everything listed here is implemented and covered by automated tests.
 - **Read-only database access:** the server opens SQLite in read-only mode and uses only parameterized SQL.
 - **Repeatable sample data:** `python scripts/seed_db.py` creates 30 products and 150 sales without ever duplicating rows.
 - **Command-line tools:** `mcp_client.py list|call`, `agent.py` chat, `scripts/inspect_db.py`, `scripts/demo_client.py`, `scripts/offline_demo.py` (agent loop without an API key).
-- **Test suite:** 341 tests, 96 % statement coverage (measured including the server subprocess), isolated from real data.
+- **Honest, complete results:** list tools report `total_matches` / `total_low_stock` and a `truncated` flag, so a model is told when it has only a partial list instead of silently totalling too few rows.
+- **Test suite:** 383 tests, 96 % statement coverage (measured including the server subprocess), isolated from real data and from the developer's own `.env`; run on Python 3.11, 3.12 and 3.13.
 
 Not implemented: see [Future improvements](#16-future-improvements).
 
@@ -50,8 +51,8 @@ Not implemented: see [Future improvements](#16-future-improvements).
 
 | Area | Choice | Version used in development |
 |---|---|---|
-| Language | Python | 3.12.3 (code uses 3.10+ syntax; other versions untested) |
-| MCP server | `mcp.server.fastmcp.FastMCP` from the official MCP Python SDK | `mcp` 1.30.0 (`>=1.10,<2` in requirements) |
+| Language | Python | **3.11 or newer** (tested: 3.11.18, 3.12.3, 3.13.18; 3.10 is not supported because `google-genai` requires 3.11+) |
+| MCP server | `mcp.server.fastmcp.FastMCP` from the official MCP Python SDK | `mcp` 1.30.0 (`>=1.30,<2` in requirements) |
 | MCP client | `mcp.ClientSession`, `stdio_client` (same SDK) | 1.30.0 |
 | Transport | stdio (client launches server as a subprocess) | — |
 | Database | SQLite via the standard-library `sqlite3` | bundled with Python |
@@ -101,7 +102,7 @@ Layers on the server side only talk downwards: **tools** (MCP-aware, thin) → *
 │   ├── database/            # schema.sql, connection.py, queries.py, seed.py
 │   └── server/              # schemas.py (tool output models), services/ (business logic)
 ├── scripts/                 # seed_db.py, inspect_db.py, demo_client.py, offline_demo.py
-├── tests/                   # 341 tests (+ tests/README.md: requirement → test map)
+├── tests/                   # 383 tests (+ tests/README.md: requirement → test map)
 ├── docs/                    # architecture.md, technical-decisions.md
 └── .env.example  requirements.txt  requirements-dev.txt  pytest.ini
 ```
@@ -145,7 +146,7 @@ sales (
   quantity_sold INTEGER NOT NULL CHECK (quantity_sold > 0),
   unit_price    REAL    NOT NULL CHECK (unit_price >= 0),
   total_amount  REAL    NOT NULL CHECK (total_amount >= 0),
-  sale_date     TEXT    NOT NULL CHECK (sale_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  sale_date     TEXT    NOT NULL CHECK (date(sale_date) IS NOT NULL AND date(sale_date) = sale_date),  -- real YYYY-MM-DD date
   CHECK (abs(total_amount - quantity_sold * unit_price) < 0.005)
 )
 -- indexes: products(category), sales(product_id), sales(sale_date)
@@ -158,7 +159,8 @@ products 1 ───────< * sales        (sales.product_id → products.
 - **Low stock** means `stock_quantity <= low_stock_threshold`, using each product's own threshold.
 - `unit_price` is stored on every sale, so past revenue stays correct if a price changes (a test verifies this).
 - **Sample data:** 30 electronics products in 8 categories (9 are currently low on stock, 2 out of stock) and 150 generated sales over 60 days with a fixed random seed. **Sale dates are generated relative to the day you first run the seed script**, so "sales in the last 7 days" depends on when you seeded; all-time totals do not.
-- The seed script is idempotent: fixed IDs + `INSERT OR IGNORE`. Running it again adds nothing and keeps your changes; `--reset` rebuilds from scratch.
+- The seed script is idempotent: fixed IDs + `INSERT OR IGNORE`. Running it again adds nothing and keeps your changes; `--reset` rebuilds from scratch (needed if you created a database with an earlier version of `schema.sql`: tables are not migrated).
+- The `sale_date` check must say `IS NOT NULL` explicitly: SQLite's `date()` returns NULL for impossible dates such as `2026-13-45`, and a `CHECK` that evaluates to NULL *passes*.
 
 ## 8. Available MCP tools
 
@@ -166,10 +168,10 @@ All five tools are read-only (declared with `readOnlyHint`), validate their inpu
 
 | Tool | Inputs | Returns | Notes |
 |---|---|---|---|
-| `search_products` | `query` (1–100 chars), `category` (optional, exact, case-insensitive), `limit` (1–50, default 10) | `count`, `products[]` (id, name, category, price, stock) | Partial, case-insensitive match on **name or category**. No match → `count: 0`, not an error. |
+| `search_products` | `query` (1–100 chars), `category` (optional, exact, case-insensitive), `limit` (1–50, default 10) | `count`, `total_matches`, `truncated`, `products[]` (id, name, category, price, stock) | Partial, case-insensitive match on **name or category** (case-insensitivity is ASCII only). No match → `count: 0`, not an error. `truncated: true` means the list is partial. |
 | `get_product_details` | `product_id` (integer ≥ 1) | all product fields, `stock_status`, `total_units_sold`, `total_revenue`, `last_sale_date` | Unknown ID → error result. |
 | `check_stock` | exactly one of `product_id` or `product_name` | `stock_quantity`, `in_stock`, `low_stock_threshold`, `stock_status` | Exact name wins; otherwise a unique partial name; several matches → error listing candidates with their IDs. |
-| `get_low_stock_products` | none | `count`, `products[]` (name, category, stock, threshold, status), most urgent first | `stock_status` is `out_of_stock` (0 units) or `low_stock`. |
+| `get_low_stock_products` | none | `count`, `total_low_stock`, `truncated`, `products[]` (name, category, stock, threshold, status), most urgent first | `stock_status` is `out_of_stock` (0 units) or `low_stock`. At most 100 are returned; `truncated` says if more exist. |
 | `get_sales_summary` | `start_date`, `end_date` (optional, `YYYY-MM-DD`, inclusive) | `total_revenue`, `total_units_sold`, `total_transactions`, `products_sold`, `sales_by_product[]` (highest revenue first) | No dates = all recorded sales. A period without sales returns zeros, not an error. |
 
 See the tools exactly as a client discovers them (descriptions, parameter types, ranges):
@@ -180,7 +182,7 @@ python mcp_client.py list            # add --schema for the full JSON schemas
 
 ## 9. Installation
 
-Requires Python 3.10+ (developed and tested on 3.12.3) and, for the assistant, a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+Requires **Python 3.11 or newer** (tested on 3.11, 3.12 and 3.13; `pip` will refuse to install the dependencies on 3.10) and, for the assistant, a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 ```bash
 git clone <your-repository-url>
@@ -210,7 +212,7 @@ Settings live in `.env` (copy of `.env.example`; `.env` is git-ignored) or in th
 | `GEMINI_MODEL` | no | `gemini-flash-latest` | Model id. Run `python agent.py --list-models` to see what your key can use. Override once with `--model`. |
 | `GEMINI_TEMPERATURE` | no | model default | Optional float. |
 | `DB_PATH` | no | `data/inventory.db` | SQLite file (relative paths are relative to the project root). |
-| `LOG_LEVEL` | no | `WARNING` | Server log verbosity on stderr (`INFO` shows each request). |
+| `LOG_LEVEL` | no | `WARNING` | Server log verbosity on stderr (`INFO` shows each request). An invalid value is ignored with a warning, never a crash. |
 
 > The default model alias `gemini-flash-latest` and the `--list-models` command were written from Google's documentation but **not tested against the live API**. If the alias is rejected, set `GEMINI_MODEL` to an exact id from `--list-models`.
 
@@ -294,13 +296,13 @@ Automated tests verify that tool errors reach the model unchanged and that the a
 ## 14. Running the automated tests
 
 ```bash
-python -m pytest                          # everything: 341 tests, roughly 1-2 minutes
-python -m pytest -m "not integration"     # 221 fast tests that start no server, ~15 s
+python -m pytest                          # everything: 383 tests, roughly 1.5-3 minutes
+python -m pytest -m "not integration"     # 242 fast tests that start no server, ~15 s
 python -m pytest --cov                    # with coverage (includes the server subprocess)
 python -m pytest tests/test_known_data.py # one area
 ```
 
-Result of the last full run: **341 passed, 0 failed, 96 % coverage** (1164 statements, 46 not covered, mostly OS-level failures that are hard to simulate).
+Result of the last full run: **383 passed, 0 failed, 96 % coverage** (1196 statements, 44 not covered, mostly OS-level failures that are hard to simulate). The same 383 tests also passed on Python 3.11 and 3.13.
 
 | Area | Files |
 |---|---|
@@ -308,10 +310,12 @@ Result of the last full run: **341 passed, 0 failed, 96 % coverage** (1164 state
 | Tool discovery and tool calls through a real session | `test_mcp_tools.py`, `test_mcp_client.py` |
 | Correctness against a tiny database with **hand-calculated** expected values (search, stock, thresholds, revenue, date filters) | `test_known_data.py` |
 | Invalid inputs at every layer, SQL-injection attempts | `test_input_validation.py` |
-| Database, constraints, seeding repeatability, scripts | `test_database.py`, `test_services.py` |
+| Database, constraints, seeding repeatability, odd paths, corrupt files | `test_database.py`, `test_services.py` |
+| Secrets: API key never reaches the server process or any output | `test_security.py` |
+| Demo/tooling scripts run end to end | `test_scripts.py` |
 | Agent loop, CLI, Gemini adapter, failure handling (Gemini mocked) | `test_agent.py`, `test_agent_cli.py`, `test_agent_gemini_integration.py`, `test_gemini_backend.py` |
 
-Safety: tests use temporary databases only. `tests/conftest.py` redirects every database access and **fails the run if `data/inventory.db` changes**. No test contacts the Gemini API or needs a key. A requirement-to-test map is in [`tests/README.md`](tests/README.md).
+Safety: tests use temporary databases only. `tests/conftest.py` redirects every database access and **fails the run if `data/inventory.db` changes**. It also removes any real `GEMINI_API_KEY` from the test environment and pins `LOG_LEVEL`, so your own `.env` cannot change test results and no test can reach the real Gemini API or use your quota. A requirement-to-test map is in [`tests/README.md`](tests/README.md).
 
 ## 15. Error handling and security
 
@@ -331,7 +335,8 @@ Safety: tests use temporary databases only. `tests/conftest.py` redirects every 
 
 **Security**
 
-- No credentials in code; `.env` is git-ignored; the key is read from the environment and not logged or printed. A test scans the source for key-like strings.
+- No credentials in code; `.env` (and `.env.*`) is git-ignored; the key is read from the environment and not logged or printed (a test runs the assistant verbosely with a known key and checks it appears nowhere in output). A test scans the source for key-like strings.
+- **Least privilege:** the API key stays in the assistant process. The MCP server process does not receive it: the SDK starts the server with a trimmed environment, only `DB_PATH`/`LOG_LEVEL` are forwarded, and the server's own `.env` loader reads only those two keys (both facts are tested).
 - Tools are **read-only**; the server opens SQLite in read-only mode (a test verifies the database file is byte-identical after all tools run). There is no tool that writes, and no raw-SQL tool.
 - All SQL uses `?` parameters; `%`/`_` in searches are escaped; dates must match a strict pattern. Tests run injection strings against every text parameter.
 - Error messages are checked not to contain file paths, SQL or tracebacks.
@@ -341,6 +346,8 @@ Safety: tests use temporary databases only. `tests/conftest.py` redirects every 
 - **Data leaves the machine.** Your question and the tool results (inventory/sales data) are sent to Google's Gemini API. Do not use real confidential data without checking your obligations.
 - **No authentication or multi-user support.** stdio means one local client per server process; this is a local tool, not a deployed service.
 - **Prompt injection via data is not mitigated.** Text stored in the database (e.g. product descriptions) is returned to the model; hostile text there could influence answers. Impact is limited to wrong answers because tools are read-only.
+- **Tools are synchronous.** A very slow database query would block the (single-client) server until it finishes; the client then reports a timeout. Not an issue for the sample data.
+- **Sample data is static.** Sales rows do not change `stock_quantity`; there is no write path.
 - **LLM honesty is not guaranteed.** The system prompt forbids guessing, and tool results are the model's only data source, but a model can still misread results or add numbers wrongly. Use the `[tools used: ...]` footer and `-v` logs to verify answers.
 
 ## 16. Future improvements
@@ -361,13 +368,14 @@ Not implemented; listed as ideas:
 
 | Claim | Status |
 |---|---|
-| Server starts, advertises 5 tools, answers calls over stdio | ✅ automated tests + manual runs (Linux, Python 3.12.3) |
+| Server starts, advertises 5 tools, answers calls over stdio | ✅ automated tests + manual runs (Linux; Python 3.11, 3.12, 3.13) |
 | Client discovers tools dynamically, handles failures, cleans up processes | ✅ automated tests |
 | Database schema, seeding repeatability, query correctness | ✅ automated tests, including hand-calculated expected values |
 | Agent loop passes real tool results (and real tool errors) to the model | ✅ automated tests with a mocked Gemini |
 | Install steps from a clean checkout (venv, pip, seed, run demos, tests) | ✅ re-run from a fresh copy of the repository on Linux |
 | **Real Gemini API calls** (default model alias, `--list-models`, function-call format, answer quality, honesty) | ⚠️ **not tested**: no API key was available; only mocks were used |
-| Windows / macOS / Python other than 3.12 | ⚠️ not tested |
+| Windows / macOS | ⚠️ not tested |
+| Python 3.10 | ❌ not supported (`google-genai` needs 3.11+) |
 | Concurrency, large databases, performance | ⚠️ not tested |
 
 ## AI usage disclosure
@@ -375,7 +383,7 @@ Not implemented; listed as ideas:
 This project was developed with substantial help from an AI assistant (**Claude, made by Anthropic**), used through a chat interface that could write and run code in a sandbox. In practice:
 
 - **Implementation assistance:** the AI wrote the large majority of the source code and tests, working step by step from requirements supplied by the repository owner (architecture first, then database, server, client, agent and tests).
-- **Debugging:** the AI ran the code and tests in its sandbox and fixed the problems it found, for example a server input-validation gap (booleans accepted as integers), timing flaws in its own tests, and an inaccurate coverage measurement.
+- **Debugging and review:** the AI ran the code and tests in its sandbox and fixed the problems it found, for example a server input-validation gap (booleans accepted as integers), timing flaws in its own tests, and an inaccurate coverage measurement. A later review pass by the AI (static analysis, targeted probing, clean-environment runs on three Python versions) found and fixed further real problems: silently truncated search results, a crash on an invalid `LOG_LEVEL`, the API key being loaded into the server process, a chat session ending on one unexpected error, a weak date constraint, and an incorrect "Python 3.10+" claim. Review by the same AI that wrote the code is not independent; a human reviewer should still check it.
 - **Documentation:** this README, the files in `docs/`, code comments and docstrings were written by the AI.
 - **What the AI could not do:** it had no Gemini API key, so it never ran the real Gemini API. All LLM behavior in the tests is mocked, and the "expected answers" in §13 are hand-written illustrations.
 - **Tool choices** (Gemini as the LLM, SQLite, the two-table schema, the five tools) follow the repository owner's requirements and instructions.

@@ -17,8 +17,10 @@ CREATE TABLE IF NOT EXISTS sales (
     quantity_sold INTEGER NOT NULL CHECK (quantity_sold > 0),
     unit_price    REAL    NOT NULL CHECK (unit_price >= 0),
     total_amount  REAL    NOT NULL CHECK (total_amount >= 0),
+    -- must be a real calendar date written exactly as YYYY-MM-DD. date() returns NULL for impossible
+    -- dates and a CHECK that evaluates to NULL would PASS, hence the explicit IS NOT NULL.
     sale_date     TEXT    NOT NULL
-                  CHECK (sale_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+                  CHECK (date(sale_date) IS NOT NULL AND date(sale_date) = sale_date),
     -- the stored total must always equal quantity * unit price (within rounding)
     CHECK (abs(total_amount - quantity_sold * unit_price) < 0.005)
 );

@@ -10,7 +10,7 @@ import pytest
 from google.genai import errors
 
 import agent
-from agent import AgentError, InventoryAgent, LLMError, Message, ToolCall
+from agent import AgentError, InventoryAgent, LLMError, Message
 from mcp_client import MCPClient
 from tests.test_agent import ScriptedLLM, call, say, last_tool_results
 
@@ -68,6 +68,25 @@ async def test_answer_once_reports_failures_politely_without_traceback(mcp, caps
     assert out.startswith("Assistant> Sorry - ") and str(failure) in out and "Traceback" not in out
 
 
+async def test_unexpected_exception_does_not_end_the_chat_session(mcp, monkeypatch, capsys):
+    def programming_error(messages):
+        raise KeyError("bug inside the backend")
+
+    feed_input(monkeypatch, "first question", "second question", "/exit")
+    await agent.chat_loop(InventoryAgent(mcp, ScriptedLLM(programming_error, say("Still here."))), {"on": False})
+    out = capsys.readouterr().out
+    assert "unexpected error occurred (KeyError" in out        # reported to the user, honestly
+    assert "Still here." in out                                # and the session carried on
+    assert "Traceback" not in out
+
+
+async def test_answer_once_returns_false_on_unexpected_exception(mcp, capsys):
+    def programming_error(messages):
+        raise ValueError("boom")
+
+    assert await agent.answer_once(InventoryAgent(mcp, ScriptedLLM(programming_error)), "x") is False
+
+
 # ---------- the interactive loop ----------
 async def test_chat_loop_handles_commands_questions_and_exit(mcp, monkeypatch, capsys):
     llm = ScriptedLLM(call(("check_stock", {"product_id": 7})), stock_answer)
@@ -107,7 +126,7 @@ async def test_chat_loop_survives_an_llm_error_and_keeps_going(mcp, monkeypatch,
 
 # ---------- run(): the whole CLI wiring (Gemini replaced, MCP real) ----------
 def args(**overrides):
-    base = dict(question=[], verbose=False, model=None, list_models=False)
+    base = {"question": [], "verbose": False, "model": None, "list_models": False}
     return argparse.Namespace(**{**base, **overrides})
 
 

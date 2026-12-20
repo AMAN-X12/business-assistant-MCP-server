@@ -27,30 +27,38 @@ def _escape_like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def search_products(conn: sqlite3.Connection, query: str, category: str | None = None, limit: int = 10) -> list[dict]:
-    """Find products whose name or category contains `query` (case-insensitive, partial match)."""
+def _search_filter(query: str, category: str | None) -> tuple[str, list]:
+    """WHERE clause (a constant string with `?` placeholders) and its parameters for a product search."""
     query = require_text(query, "query")
     category = optional_text(category, "category")
-    limit = require_in_range(limit, "limit", 1, 50)
-
     pattern = f"%{_escape_like(query)}%"
-    sql = (
-        f"SELECT {PRODUCT_COLUMNS} FROM products "
-        "WHERE (product_name LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')"
-    )
+    where = "(product_name LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')"
     params: list = [pattern, pattern]
     if category:
-        sql += " AND category = ? COLLATE NOCASE"
+        where += " AND category = ? COLLATE NOCASE"
         params.append(category)
-    sql += " ORDER BY product_name LIMIT ?"
-    params.append(limit)
-    return fetch_all(conn, sql, params)
+    return where, params
+
+
+def search_products(conn: sqlite3.Connection, query: str, category: str | None = None, limit: int = 10) -> list[dict]:
+    """Find products whose name or category contains `query` (case-insensitive, partial match)."""
+    where, params = _search_filter(query, category)
+    limit = require_in_range(limit, "limit", 1, 50)
+    # nosec B608: `where` and PRODUCT_COLUMNS are constants of this module; every value is a bound parameter.
+    sql = f"SELECT {PRODUCT_COLUMNS} FROM products WHERE {where} ORDER BY product_name LIMIT ?"  # nosec B608
+    return fetch_all(conn, sql, [*params, limit])
+
+
+def count_search_matches(conn: sqlite3.Connection, query: str, category: str | None = None) -> int:
+    """How many products match, ignoring any limit (lets callers detect a truncated result)."""
+    where, params = _search_filter(query, category)
+    return fetch_one(conn, f"SELECT COUNT(*) AS n FROM products WHERE {where}", params)["n"]  # nosec B608
 
 
 def get_product_by_id(conn: sqlite3.Connection, product_id: int) -> dict:
     """Return one product or raise ProductNotFoundError."""
     product_id = require_positive_int(product_id, "product_id")
-    product = fetch_one(conn, f"SELECT {PRODUCT_COLUMNS} FROM products WHERE product_id = ?", (product_id,))
+    product = fetch_one(conn, f"SELECT {PRODUCT_COLUMNS} FROM products WHERE product_id = ?", (product_id,))  # nosec B608
     if product is None:
         raise ProductNotFoundError(f"No product found with product_id {product_id}.")
     return product
@@ -64,27 +72,24 @@ def list_categories(conn: sqlite3.Connection) -> list[dict]:
     )
 
 
+def _low_stock_filter(threshold: int | None) -> tuple[str, list]:
+    if threshold is None:
+        return "stock_quantity <= low_stock_threshold", []
+    return "stock_quantity <= ?", [require_non_negative_int(threshold, "threshold")]
+
+
 def get_low_stock_products(conn: sqlite3.Connection, threshold: int | None = None, limit: int = 20) -> list[dict]:
     """Products at or below their own low_stock_threshold (or below `threshold` if given)."""
+    where, params = _low_stock_filter(threshold)
     limit = require_in_range(limit, "limit", 1, 100)
-    if threshold is None:
-        where, params = "stock_quantity <= low_stock_threshold", []
-    else:
-        where, params = "stock_quantity <= ?", [require_non_negative_int(threshold, "threshold")]
-    sql = f"SELECT {PRODUCT_COLUMNS} FROM products WHERE {where} ORDER BY stock_quantity, product_name LIMIT ?"
-    return fetch_all(conn, sql, params + [limit])
+    sql = f"SELECT {PRODUCT_COLUMNS} FROM products WHERE {where} ORDER BY stock_quantity, product_name LIMIT ?"  # nosec B608
+    return fetch_all(conn, sql, [*params, limit])
 
 
-def get_sales_for_product(conn: sqlite3.Connection, product_id: int, limit: int = 20) -> list[dict]:
-    """Most recent sales of one product. Raises ProductNotFoundError for unknown ids."""
-    get_product_by_id(conn, product_id)  # validates id and checks existence
-    limit = require_in_range(limit, "limit", 1, 100)
-    return fetch_all(
-        conn,
-        "SELECT sale_id, product_id, quantity_sold, unit_price, total_amount, sale_date "
-        "FROM sales WHERE product_id = ? ORDER BY sale_date DESC, sale_id DESC LIMIT ?",
-        (product_id, limit),
-    )
+def count_low_stock_products(conn: sqlite3.Connection, threshold: int | None = None) -> int:
+    """How many products are low on stock, ignoring any limit."""
+    where, params = _low_stock_filter(threshold)
+    return fetch_one(conn, f"SELECT COUNT(*) AS n FROM products WHERE {where}", params)["n"]  # nosec B608
 
 
 def get_sales_totals(conn: sqlite3.Connection, days: int = 30) -> dict:
@@ -105,14 +110,14 @@ def find_products_by_name(conn: sqlite3.Connection, name: str, limit: int = 10) 
     name = require_text(name, "product_name")
     exact = fetch_all(
         conn,
-        f"SELECT {PRODUCT_COLUMNS} FROM products WHERE product_name = ? COLLATE NOCASE LIMIT ?",
+        f"SELECT {PRODUCT_COLUMNS} FROM products WHERE product_name = ? COLLATE NOCASE LIMIT ?",  # nosec B608
         (name, limit),
     )
     if exact:
         return exact
     return fetch_all(
         conn,
-        f"SELECT {PRODUCT_COLUMNS} FROM products WHERE product_name LIKE ? ESCAPE '\\' ORDER BY product_name LIMIT ?",
+        f"SELECT {PRODUCT_COLUMNS} FROM products WHERE product_name LIKE ? ESCAPE '\\' ORDER BY product_name LIMIT ?",  # nosec B608
         (f"%{_escape_like(name)}%", limit),
     )
 

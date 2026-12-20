@@ -21,6 +21,7 @@ from mcp_client import (  # noqa: E402
     UnknownToolError,
     format_result,
     format_tools,
+    forward_env,
 )
 
 # Example arguments for tools we know how to demonstrate. This is demo data only:
@@ -43,7 +44,7 @@ def check(label: str, condition: bool) -> None:
 
 async def main() -> None:
     print("1) CONNECT")
-    async with MCPClient() as client:
+    async with MCPClient(env=forward_env("DB_PATH")) as client:
         check(f"connected to '{client.server_name}' v{client.server_version}", client.is_connected)
 
         print("\n2) DISCOVER TOOLS (from the server, nothing hard-coded)\n")

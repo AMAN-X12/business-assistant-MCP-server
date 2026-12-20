@@ -50,11 +50,15 @@ def check_stock(product_id: int | None = None, product_name: str | None = None,
     )
 
 
+LOW_STOCK_LIST_CAP = 100  # most products returned in one result; `truncated` tells the caller if more exist
+
+
 def get_low_stock_products(db_path: str | Path | None = None) -> LowStockResult:
     with get_connection(db_path, read_only=True) as conn:
-        rows = queries.get_low_stock_products(conn, limit=100)
+        rows = queries.get_low_stock_products(conn, limit=LOW_STOCK_LIST_CAP)
+        total = queries.count_low_stock_products(conn)
     products = [
         LowStockProduct(**r, stock_status=stock_status(r["stock_quantity"], r["low_stock_threshold"]))
         for r in rows
     ]
-    return LowStockResult(count=len(products), products=products)
+    return LowStockResult(count=len(products), total_low_stock=total, truncated=total > len(products), products=products)
