@@ -1,4 +1,1 @@
-"""Database package.
-
-Status: placeholder - implemented in Phase 2.
-"""
+"""Database layer: SQLite schema, connection helpers, queries and sample data."""

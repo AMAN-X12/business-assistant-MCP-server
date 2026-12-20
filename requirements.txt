@@ -4,3 +4,6 @@ mcp>=1.10,<2
 google-genai>=1.0
 # Load .env files
 python-dotenv>=1.0
+# Imported directly by mcp_client.py / agent.py (also installed as dependencies of the packages above)
+anyio>=4.0
+httpx>=0.27

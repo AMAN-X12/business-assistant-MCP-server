@@ -1,4 +1,1 @@
-"""Business Inventory & Sales MCP Assistant.
-
-Status: placeholder - implemented in Phase 2.
-"""
+"""Business Inventory & Sales MCP Assistant: shared code (database layer, validation, server services)."""

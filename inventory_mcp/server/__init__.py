@@ -1,4 +1,1 @@
-"""MCP server package.
-
-Status: placeholder - implemented in Phase 3.
-"""
+"""Server-side logic used by mcp_server.py: result schemas and services (no MCP code in here)."""

@@ -1,7 +1,7 @@
 """Business Inventory & Sales MCP server (FastMCP, official MCP Python SDK).
 
 Start it:        python mcp_server.py
-Discover tools:  python scripts/list_tools.py
+Discover tools:  python mcp_client.py list
 Try every tool:  python scripts/demo_client.py
 
 This server talks over STDIO: an MCP client starts it as a subprocess and

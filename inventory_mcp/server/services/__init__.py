@@ -1,4 +1,1 @@
-"""Business logic package (no MCP code in here).
-
-Status: placeholder - implemented in Phase 3.
-"""
+"""Business logic for products, stock and reports. Pure Python, unit-testable without MCP."""
