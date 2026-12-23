@@ -9,4 +9,5 @@ data/*.db
 reports/
 .coverage
 .coverage.*
-venv/
+.ruff_cache/
+.mypy_cache/

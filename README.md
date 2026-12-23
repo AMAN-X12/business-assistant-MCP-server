@@ -185,8 +185,8 @@ python mcp_client.py list            # add --schema for the full JSON schemas
 Requires **Python 3.11 or newer** (tested on 3.11, 3.12 and 3.13; `pip` will refuse to install the dependencies on 3.10) and, for the assistant, a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 ```bash
-git clone <your-repository-url>
-cd <repository-folder>
+git clone https://github.com/AMAN-X12/business-assistant-MCP-server.git
+cd business-assistant-MCP-server
 
 python3 -m venv .venv
 source .venv/bin/activate              # Windows (PowerShell): .venv\Scripts\Activate.ps1
