@@ -4,7 +4,7 @@ A natural-language assistant for a small electronics business. You ask questions
 
 Built with Python, the official **MCP Python SDK** (FastMCP server + stdio client), **SQLite**, the **Google Gen AI SDK** (Gemini) and **pytest**.
 
-> **Verification status, in short.** The MCP server, MCP client, database layer and agent loop are covered by 383 automated tests (all passing). The Gemini API itself was **never called live** during development (no API key was available to the development environment): every LLM interaction in the tests uses a mock. See [Verification status](#verification-status) before relying on any claim about real Gemini behavior.
+> **Verification status, in short.** The MCP server, MCP client, database layer and agent loop are covered by 385 automated tests (all passing). The Gemini API itself was **never called live** during development (no API key was available to the development environment): every LLM interaction in the tests uses a mock. See [Verification status](#verification-status) before relying on any claim about real Gemini behavior.
 
 ## Contents
 
@@ -43,7 +43,7 @@ Everything listed here is implemented and covered by automated tests.
 - **Repeatable sample data:** `python scripts/seed_db.py` creates 30 products and 150 sales without ever duplicating rows.
 - **Command-line tools:** `mcp_client.py list|call`, `agent.py` chat, `scripts/inspect_db.py`, `scripts/demo_client.py`, `scripts/offline_demo.py` (agent loop without an API key).
 - **Honest, complete results:** list tools report `total_matches` / `total_low_stock` and a `truncated` flag, so a model is told when it has only a partial list instead of silently totalling too few rows.
-- **Test suite:** 383 tests, 96 % statement coverage (measured including the server subprocess), isolated from real data and from the developer's own `.env`; run on Python 3.11, 3.12 and 3.13.
+- **Test suite:** 385 tests, 96 % statement coverage (measured including the server subprocess), isolated from real data and from the developer's own `.env`; run on Python 3.11, 3.12 and 3.13.
 
 Not implemented: see [Future improvements](#16-future-improvements).
 
@@ -102,7 +102,7 @@ Layers on the server side only talk downwards: **tools** (MCP-aware, thin) → *
 │   ├── database/            # schema.sql, connection.py, queries.py, seed.py
 │   └── server/              # schemas.py (tool output models), services/ (business logic)
 ├── scripts/                 # seed_db.py, inspect_db.py, demo_client.py, offline_demo.py
-├── tests/                   # 383 tests (+ tests/README.md: requirement → test map)
+├── tests/                   # 385 tests (+ tests/README.md: requirement → test map)
 ├── docs/                    # architecture.md, technical-decisions.md
 └── .env.example  requirements.txt  requirements-dev.txt  pytest.ini
 ```
@@ -296,13 +296,13 @@ Automated tests verify that tool errors reach the model unchanged and that the a
 ## 14. Running the automated tests
 
 ```bash
-python -m pytest                          # everything: 383 tests, roughly 1.5-3 minutes
-python -m pytest -m "not integration"     # 242 fast tests that start no server, ~15 s
+python -m pytest                          # everything: 385 tests, roughly 2-4 minutes
+python -m pytest -m "not integration"     # 243 fast tests that start no server, ~15-35 s
 python -m pytest --cov                    # with coverage (includes the server subprocess)
 python -m pytest tests/test_known_data.py # one area
 ```
 
-Result of the last full run: **383 passed, 0 failed, 96 % coverage** (1196 statements, 44 not covered, mostly OS-level failures that are hard to simulate). The same 383 tests also passed on Python 3.11 and 3.13.
+Result of the last full run: **385 passed, 0 failed, 96 % coverage** (1205 statements, 49 not covered, mostly OS-level failures that are hard to simulate). The same 385 tests also passed on Python 3.11 and 3.13 (Linux).
 
 | Area | Files |
 |---|---|

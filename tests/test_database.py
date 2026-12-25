@@ -282,7 +282,12 @@ def test_database_accepts_real_dates(db_path, good_date):
 
 
 # ---------- paths and broken databases ----------
-@pytest.mark.parametrize("folder, name", [("my data", "inventory #1 ?x%20.db"), ("ünï code", "db.db")])
+@pytest.mark.parametrize("folder, name", [
+    ("my data", "inventory #1 %20 &+'.db"),              # spaces, '#', '%20', '&', '+', quote: legal on every OS
+    ("ünï code", "db.db"),                                # non-ASCII folder name
+    pytest.param("my data", "inventory #1 ?x%20.db",      # '?' is not allowed in Windows file names
+                 marks=pytest.mark.skipif(sys.platform == "win32", reason="'?' is illegal in Windows file names")),
+])
 def test_read_only_open_works_for_paths_with_spaces_and_special_characters(tmp_path, folder, name):
     path = tmp_path / folder / name
     initialize_database(path)

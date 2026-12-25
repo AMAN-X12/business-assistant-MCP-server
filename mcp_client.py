@@ -286,15 +286,16 @@ class MCPClient:
         self._broken = False
         try:
             read, write = await stack.enter_async_context(stdio_client(params))
-            session = await stack.enter_async_context(
-                ClientSession(read, write, read_timeout_seconds=timedelta(seconds=self.call_timeout))
-            )
+            # No session-wide read timeout: it would also apply to initialize()/list_tools() and make a
+            # short call_timeout break connecting. Start-up is bounded by connect_timeout below, tool calls
+            # by call_timeout (passed per call in call_tool).
+            session = await stack.enter_async_context(ClientSession(read, write))
             with anyio.fail_after(self.connect_timeout):
                 init = await session.initialize()  # MCP handshake
                 self._session = session
                 self.server_name = init.serverInfo.name
                 self.server_version = init.serverInfo.version
-                await self.refresh_tools()          # dynamic tool discovery
+                await self._discover_tools()        # dynamic tool discovery
         except TimeoutError:
             await self._cleanup(stack)
             raise ServerConnectionError(
@@ -330,7 +331,16 @@ class MCPClient:
 
     # ---- discovery ----
     async def refresh_tools(self) -> list[Tool]:
-        """Ask the server which tools it offers (follows pagination)."""
+        """Ask the server again which tools it offers. Bounded by call_timeout."""
+        try:
+            with anyio.fail_after(self.call_timeout):
+                return await self._discover_tools()
+        except TimeoutError:
+            self._broken = True
+            raise ServerConnectionError(f"Tool discovery did not finish within {self.call_timeout:g}s.") from None
+
+    async def _discover_tools(self) -> list[Tool]:
+        """list_tools with pagination. The caller is responsible for any timeout."""
         session = self._require_session()
         tools: list[Tool] = []
         cursor: str | None = None
@@ -341,6 +351,8 @@ class MCPClient:
                 cursor = page.nextCursor
                 if not cursor:
                     break
+        except TimeoutError:
+            raise
         except Exception as exc:
             self._broken = True
             raise ServerConnectionError(f"Tool discovery failed: {describe_exception(exc)}") from exc

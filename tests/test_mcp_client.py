@@ -211,6 +211,14 @@ async def test_connection_lost_during_call_is_reported_and_cleanup_is_safe():
     assert time.monotonic() - started < 15  # leaving the block did not raise or hang
 
 
+async def test_a_short_call_timeout_does_not_break_connecting():
+    """call_timeout limits tool calls only. Starting a server takes far longer than 0.2 s (Python start-up and
+    imports), so this fails if the call timeout leaks into the handshake or tool discovery."""
+    async with fake_client("echo_server.py", call_timeout=0.2) as client:
+        assert client.is_connected and {t.name for t in client.tools} >= {"echo", "shout"}
+        assert (await client.call_tool("echo", {"text": "hi"})).data == {"echoed": "hi"}
+
+
 async def test_tool_call_that_takes_too_long_raises_a_clear_timeout():
     started = time.monotonic()
     async with fake_client("slow_server.py", call_timeout=1) as client:
@@ -222,6 +230,15 @@ async def test_tool_call_that_takes_too_long_raises_a_clear_timeout():
 
 # ---------- cleanup ----------
 def _alive(pid: int) -> bool:
+    if sys.platform == "win32":          # os.kill(pid, 0) would TERMINATE the process on Windows
+        import ctypes
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        exit_code = ctypes.c_ulong()
+        ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return exit_code.value == 259    # STILL_ACTIVE
     try:
         os.kill(pid, 0)
         return True

@@ -6,6 +6,7 @@ of internal details. The server is started exactly as a real client would: `pyth
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -30,7 +31,8 @@ def run_server(db_path, *requests, timeout=30, extra_env=None):
     Sends the handshake plus `requests`, WAITS until every request has been answered, then closes stdin
     (= the client disconnecting). Returns (exit code, stdout lines, stderr text).
     """
-    env = {"PATH": "/usr/bin:/bin", "DB_PATH": str(db_path), "LOG_LEVEL": "WARNING", **coverage_env(), **(extra_env or {})}
+    basics = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}   # Python needs SYSTEMROOT on Windows
+    env = {**basics, "DB_PATH": str(db_path), "LOG_LEVEL": "WARNING", **coverage_env(), **(extra_env or {})}
     proc = subprocess.Popen([sys.executable, "mcp_server.py"], cwd=ROOT, env=env, text=True,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     watchdog = threading.Timer(timeout, proc.kill)      # a hung server must fail the test, not freeze it

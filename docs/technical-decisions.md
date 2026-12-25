@@ -206,6 +206,7 @@ Measures in place:
 | `sale_date` constraint checks for real dates (`IS NOT NULL` is essential) | Review found `2026-13-45` was accepted; the first idea, `date(x) = x`, would still have passed because a CHECK that evaluates to NULL passes. |
 | Dead query function `get_sales_for_product` removed | Used only by its own tests. |
 | Dependency lower bounds raised to the tested versions; Python 3.11+ required | Review found the "3.10+" claim was wrong (`google-genai` needs 3.11+) and the old lower bounds had never been tested. |
+| `call_timeout` applies to tool calls only, not to the start-up handshake or tool discovery | A full test run under load failed with "Could not connect ... Waited 1.0 seconds": the session-wide read timeout was also limiting `initialize()`. Start-up is now bounded only by `connect_timeout` (15 s); a regression test uses `call_timeout=0.2` and must still connect. Slow starts (for example on Windows) were the realistic trigger. |
 | Test suite made hermetic (ignores the developer's `.env`) | Running the suite from a copy with a messy `.env` made tests fail or behave differently; a real key in `.env` could also have let a test reach the real API. |
 
 ## 16. Known trade-offs
